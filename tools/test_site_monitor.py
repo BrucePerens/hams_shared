@@ -228,33 +228,67 @@ class RunChecksTests(unittest.TestCase):
         self.assertNotIn("public site", results)
 
 
+# [@ANCHOR: site_monitor:one_incident_per_outage]
 class DecideTests(unittest.TestCase):
     def test_pages_only_after_consecutive_failures(self):
         down = {"odoo": (False, "dead")}
-        state, msgs = sm.decide({}, down, 100)
-        self.assertEqual(msgs, [])
-        state, msgs = sm.decide(state, down, 160)
-        self.assertEqual([m[:2] for m in msgs], [("page", "odoo")])
+        state, msgs = {}, []
+        for now in (100, 160):
+            state, msgs = sm.decide(state, down, now)
+            self.assertEqual(msgs, [])
+        state, msgs = sm.decide(state, down, 220)
+        self.assertEqual([m[:2] for m in msgs], [("page", "hams.com")])
+        self.assertIn("odoo: dead", msgs[0][2])
 
-    def test_a_blip_resets_the_count(self):
-        state, _ = sm.decide({}, {"odoo": (False, "x")}, 1)
-        state, msgs = sm.decide(state, {"odoo": (True, "ok")}, 2)
-        self.assertEqual(msgs, [])
-        state, msgs = sm.decide(state, {"odoo": (False, "x")}, 3)
+    def test_a_short_flap_sends_nothing_at_all(self):
+        down, up = {"odoo": (False, "x"), "public site": (False, "503")}, {"odoo": (True, "ok"), "public site": (True, "ok")}
+        state, msgs = sm.decide({}, down, 1)
+        state, msgs2 = sm.decide(state, down, 61)
+        state, msgs3 = sm.decide(state, up, 121)
+        state, msgs4 = sm.decide(state, down, 181)
+        self.assertEqual(msgs + msgs2 + msgs3 + msgs4, [])
+        self.assertNotIn(sm.INCIDENT, state)
+
+    def test_several_failing_checks_are_one_incident_with_one_message(self):
+        down = {"odoo": (False, "refused"), "units": (False, "odoo inactive"), "public site": (False, "503"), "disk": (True, "ok")}
+        state, all_msgs = {}, []
+        for now in (0, 60, 120):
+            state, msgs = sm.decide(state, down, now)
+            all_msgs += msgs
+        self.assertEqual(len(all_msgs), 1)
+        kind, name, detail = all_msgs[0]
+        self.assertEqual((kind, name), ("page", "hams.com"))
+        for check in ("odoo", "units", "public site"):
+            self.assertIn(check, detail)
+        self.assertNotIn("disk", detail)
+
+    def test_a_check_that_starts_failing_later_joins_the_open_incident_silently(self):
+        state, _ = sm.decide({}, {"odoo": (False, "x"), "disk": (True, "ok")}, 0)
+        state, _ = sm.decide(state, {"odoo": (False, "x"), "disk": (True, "ok")}, 60)
+        state, msgs = sm.decide(state, {"odoo": (False, "x"), "disk": (True, "ok")}, 120)
+        state = sm.commit_paged(state, msgs, 120)
+        for now in (180, 240, 300, 360):
+            state, msgs = sm.decide(state, {"odoo": (False, "x"), "disk": (False, "full")}, now)
+            self.assertEqual(msgs, [])
+        # one check recovering while another is still down is not the end of the incident
+        state, msgs = sm.decide(state, {"odoo": (True, "ok"), "disk": (False, "full")}, 420)
         self.assertEqual(msgs, [])
 
-    def test_no_repeat_until_repage_interval_then_recovery_once(self):
-        down = {"odoo": (False, "dead")}
-        state = {"odoo": {"fails": 5, "paged_at": 1000, "down_since": 900}}
+    def test_no_repeat_until_repage_interval_lists_everything_then_one_recovery_with_the_duration(self):
+        down = {"odoo": (False, "dead"), "units": (False, "inactive")}
+        state = {"odoo": {"fails": 5, "down_since": 900}, "units": {"fails": 5, "down_since": 900},
+                 sm.INCIDENT: {"since": 900, "paged_at": 1000}}
         state, msgs = sm.decide(state, down, 1000 + sm.REPAGE_SECONDS - 1)
         self.assertEqual(msgs, [])
         state, msgs = sm.decide(state, down, 1000 + sm.REPAGE_SECONDS)
-        self.assertEqual(msgs[0][0], "repage")
+        self.assertEqual([m[:2] for m in msgs], [("repage", "hams.com")])
+        self.assertIn("units", msgs[0][2])
         state = sm.commit_paged(state, msgs, 5000)
-        self.assertEqual(state["odoo"]["paged_at"], 5000)
-        state, msgs = sm.decide(state, {"odoo": (True, "back")}, 5100)
-        self.assertEqual([m[:2] for m in msgs], [("recovered", "odoo")])
-        state, msgs = sm.decide(state, {"odoo": (True, "back")}, 5200)
+        self.assertEqual(state[sm.INCIDENT]["paged_at"], 5000)
+        state, msgs = sm.decide(state, {"odoo": (True, "back"), "units": (True, "ok")}, 5100)
+        self.assertEqual([m[:2] for m in msgs], [("recovered", "hams.com")])
+        self.assertIn("70m00s", msgs[0][2], "5100 - 900 seconds")
+        state, msgs = sm.decide(state, {"odoo": (True, "back"), "units": (True, "ok")}, 5200)
         self.assertEqual(msgs, [])
 
     def test_recovery_without_a_page_is_silent(self):
@@ -319,8 +353,8 @@ class DeliveryTests(unittest.TestCase):
             def send_message(self, message):
                 sent.append(("to", message["To"], message["Subject"]))
 
-        sm.send_email(env, "[hams.com DOWN] odoo", "text", smtp=Smtp)
-        self.assertIn(("to", "someone@example.org", "[hams.com DOWN] odoo"), sent)
+        sm.send_email(env, "[hams.com DOWN] hams.com is down", "text", smtp=Smtp)
+        self.assertIn(("to", "someone@example.org", "[hams.com DOWN] hams.com is down"), sent)
         source = open(sm.__file__, encoding="utf-8").read()
         self.assertNotIn("perens.com", source)
         self.assertNotIn("http://", source.replace("http://127.0.0.1", ""))
@@ -335,7 +369,7 @@ class DeliveryTests(unittest.TestCase):
         done = sm.deliver([("page", "odoo", "dead")], env, "hams1",
                           channels=self._channels(webhook=bad, email=lambda e, k, t, x: mails.append(t)))
         self.assertEqual(len(done), 1)
-        self.assertEqual(mails, ["[hams.com DOWN] odoo"])
+        self.assertEqual(mails, ["[hams.com DOWN] hams.com is down"])
 
     def test_each_successful_send_is_logged_without_addresses(self):
         env = {"PAGER_FALLBACK_EMAIL": "secret@b", "SMTP_HOST": "m"}
@@ -366,7 +400,7 @@ class DeliveryTests(unittest.TestCase):
         done = sm.deliver([("page", "odoo", "dead")], env, "h",
                           channels=self._channels(webhook=cut_off, email=lambda e, k, t, x: mails.append(t)))
         self.assertEqual(len(done), 1)
-        self.assertEqual(mails, ["[hams.com DOWN] odoo"])
+        self.assertEqual(mails, ["[hams.com DOWN] hams.com is down"])
 
     def test_a_heartbeat_with_a_cut_off_reply_is_a_failed_ping_not_a_crash(self):
         # Tests [@ANCHOR: site_monitor:http_exception_is_a_failed_send]
@@ -381,7 +415,7 @@ class DeliveryTests(unittest.TestCase):
         env = {"PAGER_FALLBACK_EMAIL": "a@b", "SMTP_HOST": "m", "SMS_TO": "+1"}
         chans = self._channels(sms=lambda e, k, t, x: got.append(t))
         self.assertEqual(len(sm.deliver([("page", "odoo", "d")], env, "h", channels=chans)), 1)
-        self.assertEqual(got, ["[hams.com DOWN] odoo"])
+        self.assertEqual(got, ["[hams.com DOWN] hams.com is down"])
         self.assertEqual(sm.channels_configured({}, chans), {"email": False, "webhook": False, "sms": False})
 
     def test_no_odoo_or_ses_anywhere_in_the_paging_path(self):
@@ -396,6 +430,10 @@ class _Ctx:
 
     def __exit__(self, *a):
         return False
+
+
+DOWN = "[hams.com DOWN] hams.com is down"
+BACK = "[hams.com RECOVERED] hams.com is back"
 
 
 class MainTests(unittest.TestCase):
@@ -448,17 +486,36 @@ class MainTests(unittest.TestCase):
         self.assertEqual(sm.main(env=self._env(), now=1000, deps=deps, host="hams1"), 1)
         self.assertEqual(self.sent, [])
         self.assertEqual(sm.main(env=self._env(), now=1060, deps=deps, host="hams1"), 1)
-        self.assertEqual(self.sent, ["[hams.com DOWN] odoo"])
+        self.assertEqual(self.sent, [], "two failed minutes in a row are still a flap")
         self.assertEqual(sm.main(env=self._env(), now=1120, deps=deps, host="hams1"), 1)
-        self.assertEqual(self.sent, ["[hams.com DOWN] odoo"], "no repeat inside the re-page interval")
+        self.assertEqual(self.sent, [DOWN])
+        self.assertEqual(sm.main(env=self._env(), now=1180, deps=deps, host="hams1"), 1)
+        self.assertEqual(self.sent, [DOWN], "no repeat inside the re-page interval")
         self.assertEqual(self.pings, [])
+
+    def test_a_restart_that_fails_three_checks_sends_one_down_and_one_back_email(self):
+        deps = self._deps(ok=False)
+        deps["units"] = {"run": lambda cmd, **k: SimpleNamespace(stdout="inactive\n" * (len(cmd) - 2), returncode=0)}
+        env = self._env()
+        for now in (1000, 1060, 1120, 1180, 1240):
+            sm.main(env=env, now=now, deps=deps, host="h")
+        self.assertEqual(self.sent, [DOWN], "odoo and units both fail, still one email")
+        with open(os.path.join(self.tmp.name, "state.json"), encoding="utf-8") as handle:
+            self.assertEqual(sorted(k for k in json.load(handle) if k != sm.INCIDENT), sorted(sm.run_checks(env, self._deps())))
+        sm.main(env=env, now=1300, deps=self._deps(ok=True), host="h")
+        self.assertEqual(self.sent, [DOWN, BACK])
+
+    def test_a_two_minute_outage_sends_nothing(self):
+        for now, ok in ((1000, False), (1060, False), (1120, True), (1180, True)):
+            sm.main(env=self._env(), now=now, deps=self._deps(ok=ok), host="h")
+        self.assertEqual(self.sent, [])
 
     def test_recovery_is_announced_once(self):
         down, up = self._deps(ok=False), self._deps(ok=True)
-        for now in (1000, 1060):
+        for now in (1000, 1060, 1120):
             sm.main(env=self._env(), now=now, deps=down, host="h")
-        self.assertEqual(sm.main(env=self._env(), now=1120, deps=up, host="h"), 0)
-        self.assertEqual(self.sent, ["[hams.com DOWN] odoo", "[hams.com RECOVERED] odoo"])
+        self.assertEqual(sm.main(env=self._env(), now=1180, deps=up, host="h"), 0)
+        self.assertEqual(self.sent, [DOWN, BACK])
 
     def _run_logged(self, env, deps, now, host="h"):
         with self.assertLogs("site_monitor", level="DEBUG") as logs:
@@ -520,10 +577,11 @@ class MainTests(unittest.TestCase):
 
         deps["delivery"] = {"channels": self._chan(flaky)}
         sm.main(env=self._env(), now=1000, deps=deps, host="h")
-        self.assertEqual(sm.main(env=self._env(), now=1060, deps=deps, host="h"), 3)
+        sm.main(env=self._env(), now=1060, deps=deps, host="h")
+        self.assertEqual(sm.main(env=self._env(), now=1120, deps=deps, host="h"), 3)
         self.assertEqual(self.sent, [])
-        self.assertEqual(sm.main(env=self._env(), now=1120, deps=deps, host="h"), 1)
-        self.assertEqual(self.sent, ["[hams.com DOWN] odoo"])
+        self.assertEqual(sm.main(env=self._env(), now=1180, deps=deps, host="h"), 1)
+        self.assertEqual(self.sent, [DOWN])
 
 
 class MaintenanceTests(MainTests):
@@ -568,21 +626,22 @@ class MaintenanceTests(MainTests):
             sm.main(env=self._menv(flag), now=self.NOW + 60 * step, deps=deps, host="h")
         self.assertEqual(sm.main(env=self._menv(os.path.join(self.tmp.name, "none")), now=self.NOW + 1500, deps=deps, host="h"), 1)
         self.assertEqual(self.sent, [], "the first failing pass after maintenance is only failure number one")
-        sm.main(env=self._menv(os.path.join(self.tmp.name, "none")), now=self.NOW + 1560, deps=deps, host="h")
-        self.assertEqual(self.sent, ["[hams.com DOWN] odoo"], "the normal consecutive failures then page")
+        for step in (1560, 1620):
+            sm.main(env=self._menv(os.path.join(self.tmp.name, "none")), now=self.NOW + step, deps=deps, host="h")
+        self.assertEqual(self.sent, [DOWN], "the normal consecutive failures then page")
 
     def test_a_failure_that_spans_the_end_of_maintenance_is_paged_normally(self):
         flag = self._active(minutes=2)
         deps = self._deps(ok=False)
         for now in (self.NOW, self.NOW + 60):
             sm.main(env=self._menv(flag), now=now, deps=deps, host="h")
-        for now in (self.NOW + 121, self.NOW + 181):
+        for now in (self.NOW + 121, self.NOW + 181, self.NOW + 241):
             sm.main(env=self._menv(flag), now=now, deps=deps, host="h")   # the flag has expired by itself
-        self.assertEqual(self.sent, ["[hams.com DOWN] odoo"])
+        self.assertEqual(self.sent, [DOWN])
 
     def test_paged_state_before_maintenance_is_forgotten(self):
         deps = self._deps(ok=False)
-        for now in (self.NOW - 200, self.NOW - 140):
+        for now in (self.NOW - 260, self.NOW - 200, self.NOW - 140):
             sm.main(env=self._env(), now=now, deps=deps, host="h")
         self.assertEqual(len(self.sent), 1)
         flag = self._active()
@@ -595,8 +654,9 @@ class MaintenanceTests(MainTests):
         flag = self._flag(set_at=self.NOW - 600, until=self.NOW - 60, reason="old", set_by="x")
         deps = self._deps(ok=False)
         sm.main(env=self._menv(flag), now=self.NOW, deps=deps, host="h")
-        sm.main(env=self._menv(flag), now=self.NOW + 60, deps=deps, host="h")
-        self.assertEqual(self.sent, ["[hams.com DOWN] odoo"])
+        for step in (60, 120):
+            sm.main(env=self._menv(flag), now=self.NOW + step, deps=deps, host="h")
+        self.assertEqual(self.sent, [DOWN])
         self.assertTrue(os.path.exists(flag), "the unit's /etc is read-only; the commands tidy the file")
 
     def test_until_is_capped_at_two_hours_after_it_was_set(self):
@@ -618,9 +678,9 @@ class MaintenanceTests(MainTests):
         self.assertEqual(sm.read_maintenance(self.tmp.name, self.NOW)["state"], "malformed", "a directory is unreadable")
         deps = self._deps(ok=False)
         with self.assertLogs("site_monitor", level="ERROR") as logs:
-            for now in (self.NOW, self.NOW + 60):
+            for now in (self.NOW, self.NOW + 60, self.NOW + 120):
                 sm.main(env=self._menv(bad), now=now, deps=deps, host="h")
-        self.assertEqual(self.sent, ["[hams.com DOWN] odoo"])
+        self.assertEqual(self.sent, [DOWN])
         self.assertTrue(any("paging stays ON" in line for line in logs.output))
 
     def test_absent_flag_is_normal_operation(self):

@@ -15,8 +15,9 @@ that works and it does not depend on Odoo, so it still pages when Odoo is the th
     `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`; the same variables as pager_duty's fallback).
     Optional: an HTTPS webhook (`PAGER_WEBHOOK_URL`). The channel list `CHANNELS` is open to more (an SMS channel is
     one function and one entry); none is built.  Recipient and heartbeat target are configuration, never code. A check must fail on
-    `FAILS_BEFORE_PAGE` consecutive runs before it pages; a recovery is announced once; a check that stays down is
-    repeated every `REPAGE_SECONDS`.
+    `FAILS_BEFORE_PAGE` consecutive runs before anything is sent. All failing checks form ONE incident ("hams.com is down"):
+    one email when it starts, none for further failures that join it, one "hams.com is back" with the duration when every
+    check passes again, and a repeat of the whole list every `REPAGE_SECONDS` while it lasts.
   * Dead-man switch: when every check passes, the monitor GETs `HAMS_MONITOR_HEARTBEAT_URL`. An off-host service
     that expects that ping every few minutes pages when it stops, which covers what no software on the host can
     report: the host, its network or this timer being dead. That service is chosen and configured by the operator
@@ -58,7 +59,7 @@ import atomic_io
 
 logger = logging.getLogger("site_monitor")
 
-FAILS_BEFORE_PAGE = 2
+FAILS_BEFORE_PAGE = 3  # one probe a minute: a site back within about two minutes (a quick restart) is never reported
 REPAGE_SECONDS = 3600
 DISK_FAIL_PERCENT_USED = 90
 HTTP_TIMEOUT = 10
@@ -297,34 +298,53 @@ def run_checks(env, deps=None):
 
 # ---- state and the paging decision (pure) -----------------------------------------------------------------------
 
+INCIDENT = "_incident"  # state key of the one open incident; check names never start with "_"
+INCIDENT_NAME = "hams.com"
+
+
+def _duration(seconds):
+    minutes, secs = divmod(max(int(seconds), 0), 60)
+    return f"{minutes}m{secs:02d}s" if minutes else f"{secs}s"
+
+
+# [@ANCHOR: site_monitor:one_incident_per_outage]
 def decide(state, results, now, fails_before_page=FAILS_BEFORE_PAGE, repage_seconds=REPAGE_SECONDS):
-    """Return (new_state, messages). Messages are (kind, check, detail) with kind page/repage/recovered."""
-    new, messages = {}, []
+    """Return (new_state, messages). Every failing check belongs to ONE incident "hams.com is down": the first message
+    goes out when some check has failed `fails_before_page` runs in a row (a shorter flap sends nothing), later failures
+    only join the open incident (a re-page lists them all), and a single recovery with the duration goes out when every
+    check passes again. Messages are (kind, INCIDENT_NAME, detail) with kind page/repage/recovered."""
+    new, messages, failing = {}, [], []
     for name, (ok, detail) in results.items():
         old = state.get(name, {})
-        entry = {"fails": 0, "paged_at": 0, "down_since": 0}
-        if ok:
-            if old.get("paged_at"):
-                messages.append(("recovered", name, detail))
-        else:
+        entry = {"fails": 0, "down_since": 0}
+        if not ok:
             entry["fails"] = int(old.get("fails", 0)) + 1
             entry["down_since"] = old.get("down_since") or now
-            entry["paged_at"] = old.get("paged_at", 0)
-            if entry["fails"] >= fails_before_page:
-                if not entry["paged_at"]:
-                    messages.append(("page", name, detail))
-                elif now - entry["paged_at"] >= repage_seconds:
-                    messages.append(("repage", name, detail))
+            failing.append((name, detail, entry))
         new[name] = entry
+    incident = dict(state.get(INCIDENT) or {})
+    summary = "; ".join(f"{name}: {detail}" for name, detail, _e in failing)
+    if failing:
+        persistent = [e for _n, _d, e in failing if e["fails"] >= fails_before_page]
+        if persistent:
+            incident["since"] = incident.get("since") or min(e["down_since"] for e in persistent)
+            incident.setdefault("paged_at", 0)
+            if not incident["paged_at"]:
+                messages.append(("page", INCIDENT_NAME, summary))
+            elif now - incident["paged_at"] >= repage_seconds:
+                messages.append(("repage", INCIDENT_NAME, summary))
+        if incident:
+            new[INCIDENT] = incident
+    elif incident.get("paged_at"):
+        messages.append(("recovered", INCIDENT_NAME, f"every check passes again after {_duration(now - incident['since'])}"))
     return new, messages
 
 
 def commit_paged(state, delivered, now):
-    """After delivery: stamp paged_at for delivered pages and clear a recovered check. An undelivered page
-    leaves the check unpaged so the next run tries again."""
-    for kind, name, _detail in delivered:
-        if kind in ("page", "repage"):
-            state.setdefault(name, {})["paged_at"] = now
+    """After delivery: stamp paged_at on the incident. An undelivered page leaves it unpaged so the next run tries again."""
+    for kind, _name, _detail in delivered:
+        if kind in ("page", "repage") and INCIDENT in state:
+            state[INCIDENT]["paged_at"] = now
     return state
 
 
@@ -379,9 +399,9 @@ def log_results(results, status):
 # ---- delivery ---------------------------------------------------------------------------------------------------
 
 def format_message(kind, check, detail, host):
-    label = {"page": "DOWN", "repage": "STILL DOWN", "recovered": "RECOVERED"}[kind]
-    title = f"[hams.com {label}] {check}"
-    return title, f"{title} on {host}: {detail}"
+    title = {"page": "[hams.com DOWN] hams.com is down", "repage": "[hams.com STILL DOWN] hams.com is still down",
+             "recovered": "[hams.com RECOVERED] hams.com is back"}[kind]
+    return title, f"{title} (seen from {host}): {detail}"
 
 
 def send_webhook(url, title, text, kind, urlopen=urllib.request.urlopen, style="json"):
