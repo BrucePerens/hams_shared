@@ -12085,6 +12085,13 @@ WantedBy=timers.target
             "debian_name": "python3-numpy",
             "environments": ["early_prod"],
         },
+        # hams_com ham_solar_report draws the Weekly Solar Report's charts server-side (manifest external_dependencies
+        # "matplotlib"); without it the module does not install.
+        {
+            "name": "python3-matplotlib",
+            "debian_name": "python3-matplotlib",
+            "environments": ["early_prod"],
+        },
         {
             "name": "python3-markdown",
             "debian_name": "python3-markdown",
