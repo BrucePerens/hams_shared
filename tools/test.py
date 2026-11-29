@@ -1212,10 +1212,11 @@ def cpu_limit_verdict(returncode, cpu_seconds, soft_limit=ODOO_CPU_LIMIT_SOFT_SE
 
 # [@ANCHOR: test:signal_exit_verdict]
 # [@ANCHOR: test:idle_limit_seconds]
-def idle_limit_seconds(base=60.0):
+def idle_limit_seconds(base=120.0):
     """No-output limit before the runner treats a test as hung: `base` times the load per CPU (rounded up, at least 1).
-    A hoot suite or a page load is silent for a minute on a box at load 50-100 without being stuck (round 191), and the
-    kill of Chrome that followed failed tests that pass alone."""
+    A hoot suite or a page load is silent for a minute on a box at load 50-100 without being stuck (round 191), and, with the
+    first browser tests of a fresh database compiling the test asset bundles, even at load below one per CPU (round 211: 60 s,
+    zero_sudo's offline-store Hoot suite, Chrome killed with -15). The kill of Chrome that followed failed tests that pass alone."""
     try:
         return base * max(1, math.ceil(os.getloadavg()[0] / (os.cpu_count() or 1)))
     except OSError:  # audit-ignore-catch-all
@@ -1514,13 +1515,13 @@ def run_cmd(cmd, extractor=None, cwd=None, env=None):
                         break
 
                     print(
-                        "\n[!] TEST TIMEOUT: No output received for 60 seconds. Tour or test likely hung. Terminating...\n"
+                        f"\n[!] TEST TIMEOUT: No output received for {int(idle_limit_seconds())} seconds. Tour or test likely hung. Terminating...\n"
                     )
 
                     if extractor:
                         extractor.append_diagnostic(
                             "\n[!] DIAGNOSTIC FOR AI (HARD TIMEOUT):\n"
-                            "    The test runner timed out because the framework stopped producing output for 60 seconds.\n"
+                            f"    The test runner timed out because the framework stopped producing output for {int(idle_limit_seconds())} seconds.\n"
                             "    If this occurred during a UI tour, it means a `trigger:` selector failed to match any element in the DOM.\n"
                             "    Review your frontend JavaScript selectors, specifically avoiding pseudo-selectors like `:contains`.\n\n"
                         )
