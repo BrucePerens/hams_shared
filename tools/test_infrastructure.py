@@ -7127,7 +7127,7 @@ class WebBotAuthSigningUnitTests(_SafePatchTestCase):
         "uk.ofcom.sync.service": "hamsd_country_sync", "fcc.uls.sync.service": "hamsd_country_sync",
         "ised.canada.sync.service": "hamsd_country_sync", "wa7bnm.contest.sync.service": "hamsd_event_sync",
         "arrl.hamfests.sync.service": "hamsd_event_sync", "event.cover.image.sync.service": "hamsd_event_sync",
-        "rac.events.sync.service": "hamsd_event_sync", "sm3cer.contest.sync.service": "hamsd_event_sync",
+        "rac.events.sync.service": "hamsd_event_sync",
         "electronicsfleamarket.sync.service": "hamsd_event_sync", "radio.history.events.sync.service": "hamsd_event_sync",
         "hamstudy.sessions.sync.service": "hamsd_event_sync", "microwave.events.sync.service": "hamsd_event_sync",
         "usnara.hamfests.sync.service": "hamsd_event_sync",
