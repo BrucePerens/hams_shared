@@ -21,15 +21,15 @@ class TestIdleLimit(unittest.TestCase):
     def setUpClass(cls):
         cls.mod = _load()
 
-    def test_idle_box_keeps_sixty_seconds(self):
+    def test_idle_box_keeps_two_minutes(self):
         # Tests [@ANCHOR: test:idle_limit_seconds]
         with patch("os.getloadavg", return_value=(3.0, 0, 0)), patch("os.cpu_count", return_value=32):
-            self.assertEqual(self.mod.idle_limit_seconds(), 60.0)
+            self.assertEqual(self.mod.idle_limit_seconds(), 120.0)
 
     def test_busy_box_waits_longer(self):
         # Tests [@ANCHOR: test:idle_limit_seconds]
         with patch("os.getloadavg", return_value=(75.0, 0, 0)), patch("os.cpu_count", return_value=32):
-            self.assertEqual(self.mod.idle_limit_seconds(), 180.0)
+            self.assertEqual(self.mod.idle_limit_seconds(), 360.0)
 
 
 if __name__ == "__main__":
