@@ -3789,7 +3789,7 @@ Raises `ProcError` code 2 for pid <= 1, an empty user or command text, or an unp
 
 ### `[@ANCHOR: agent_procs:cmd_remote_kill]` `cmd_remote_kill(args, out=sys.stdout)`
 
-Purpose: the `remote-kill` subcommand: `remote-kill PID --ssh "ARGS" --expect-user USER --expect-cmd SUBSTR`. Returns `remote_kill`'s code. `guard_signals.py` allows this form (it is verified ownership) and still denies `ssh host kill PID`. Test: `test_agent_procs.py`.
+Purpose: the `remote-kill` subcommand: `remote-kill PID --ssh "ARGS" --expect-user USER --expect-cmd SUBSTR`. Returns `remote_kill`'s code. Argument: `args`, the parsed command line (`ssh` the ssh argument string, `pid`, `expect_user`, `expect_cmd`); `out`, where the remote's standard output is written (default standard output). Errors: the `ProcError` (exit code 2) that `remote_kill` raises for a pid at or below 1, an empty user or command text, or an unparsable ssh string. The exit codes are the remote's: 0 sent, 1 no such process, 3 refused because the owner or the command line did not match, 255 for an ssh failure. `guard_signals.py` allows this form (it is verified ownership) and still denies `ssh host kill PID`. Test: `test_agent_procs.py`.
 
 ### `[@ANCHOR: agent_procs:build_parser]` `build_parser()`
 
