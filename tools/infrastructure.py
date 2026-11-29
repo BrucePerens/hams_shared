@@ -10262,6 +10262,10 @@ TimeoutStartSec=8h
 EnvironmentFile=/opt/hams/etc/common.env
 Environment="ODOO_USER=club_crawl_service_internal"
 Environment="ODOO_KEY_FILE=/opt/hams/etc/keys/club_crawl/club_crawl_service_internal.key"
+# The Google Calendar API key for clubs' public Google Calendars (daemons/club_crawl/calendar_feeds.py): a root-owned hand-placed file,
+# read from $CREDENTIALS_DIRECTORY/google_calendar_api_key. The file must exist before this unit starts; an empty file means no Google
+# calendars are read (the crawl logs one line and goes on).
+LoadCredential=google_calendar_api_key:/etc/hams-club-crawl/google_calendar_api_key
 Environment="PYTHONPATH=/opt/hams/daemons"
 Environment="DAEMON_ARGS=--max-sites=300 --max-sites-per-day=300 --max-model-calls-per-run=400 --max-model-calls-per-day=400"
 
