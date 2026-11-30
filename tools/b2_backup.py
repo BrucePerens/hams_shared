@@ -43,7 +43,7 @@ Subcommands (every one honours --plan, which prints what it would do and runs no
   init          once: create the repository, apply retention policy, record the password fingerprint
   backup        nightly (--only SOURCE: just that source, for a manual refresh): dump the databases, snapshot every source, apply retention, record status
   restore-test  weekly: verify a sample of stored data, restore random files, the newest few QSO recordings and
-                one database to a scratch location, compare (recordings: sha256 against the live file), and drop it again
+                every database dump to a scratch database, compare (recordings: sha256 against the live file), and drop it again
   restore-tenant-archives --dest DIR
                 download the newest off-box copy of /opt/hams/backups/tenants into DIR and verify every
                 archive set against its MANIFEST.json sha256 (then `tenant_ctl.py restore-test --all
@@ -1142,17 +1142,20 @@ def cmd_restore_test(cfg, runner, seed=None):
                         problems.append(str(exc))
             db_sources = [s for s in sources if s.kind == "db"]
             if cfg.restore_database and db_sources:
-                # Rotate through the databases by ISO week so each is restored in turn.
-                chosen = db_sources[started.isocalendar()[1] % len(db_sources)]
-                if runner.plan:
-                    runner.say(f"PLAN restore the latest dump of {chosen.database} into scratch database "
-                               f"b2restoretest_{chosen.database}, count tables, drop it")
-                elif chosen.name in snaps:
-                    try:
-                        report["database"] = restore_database_test(cfg, env, chosen, snaps[chosen.name],
-                                                                   runner, scratch)
-                    except BackupError as exc:
-                        problems.append(str(exc))
+                # Every database dump is restored every week. Rotating one per ISO week left the primary database (the
+                # last source) restored only one week in four, while the freshness check only looks for any restore.
+                report["databases"] = []
+                for chosen in db_sources:
+                    if runner.plan:
+                        runner.say(f"PLAN restore the latest dump of {chosen.database} into scratch database "
+                                   f"b2restoretest_{chosen.database}, count tables, drop it")
+                    elif chosen.name in snaps:
+                        try:
+                            report["databases"].append(restore_database_test(cfg, env, chosen, snaps[chosen.name],
+                                                                             runner, scratch))
+                        except BackupError as exc:
+                            problems.append(str(exc))
+                report["database"] = report["databases"][-1] if report["databases"] else None  # the primary, listed last
         except BackupError as exc:
             problems.append(str(exc))
         finally:
