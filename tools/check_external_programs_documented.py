@@ -47,7 +47,7 @@ DISCOVERY_FUNCTIONS = {
 DYNAMIC_LAUNCH_FILES = frozenset({
     "src/audio_mixer.rs", "src/bounded_command.rs",
     "src/ardop.rs", "src/checkin.rs", "src/com0com.rs", "src/device_worker_launch.rs", "src/direwolf.rs", "src/gps_time.rs", "src/m17_reference.rs", "src/mercury.rs", "src/native_ardop.rs", "src/native_mercury.rs", "src/native_packet_tnc.rs", "src/privileged_action.rs",
-    "src/relay_info.rs", "src/secret_store.rs", "src/shared_receiver/frontend_process.rs", "src/updater.rs", "src/winlink.rs",
+    "src/relay_info.rs", "src/secret_store.rs", "src/service_ctl.rs", "src/shared_receiver/frontend_process.rs", "src/updater.rs", "src/winlink.rs",
 })
 
 _TEST_FILE = re.compile(r"(?:_tests?|^tests?|^test_[^/]*)\.rs$")
