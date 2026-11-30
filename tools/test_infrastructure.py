@@ -5064,6 +5064,20 @@ class HostClassTests(unittest.TestCase):
         )
 
 
+class BackupSelftestDirectoryTests(unittest.TestCase):
+    """hams-backup-selftest.service lists /var/lib/hams-backup-selftest in ReadWritePaths; systemd fails the unit at namespace setup
+    (status 226) when a ReadWritePaths directory is missing, and nothing created it. The state directory is 755 because the
+    scratch directory inside it is chowned to postgres, which must be able to reach it; the config directory holds no keys but stays root-only."""
+
+    def test_state_and_config_directories_exist_in_the_manifest_for_the_b2_backup_class(self):
+        for path, mode in (("/var/lib/hams-backup-selftest", "755"), ("/opt/hams/etc/backup_selftest", "700")):
+            found = [x for x in infra.MANIFEST["directories"] if x["path"] == path]
+            self.assertEqual(len(found), 1, path)
+            d = found[0]
+            self.assertEqual((d["owner"], d["provision_mode"], d["host_class"], d["environments"]),
+                             ("root:root", mode, "b2_backup", ["prod"]), path)
+
+
 class TenantUnitExecPathTests(unittest.TestCase):
     """The tenant backup, restore-test and health services run as root, so they must run the root-owned
     deployed tree. On hams1 /opt/hams/hams_shared is a stale hams_com-owned copy without tenant_ctl.py,
