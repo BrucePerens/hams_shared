@@ -4385,6 +4385,8 @@ class LocalDatabaseBackupUnitTests(_TmpDirTestCase):
         result = subprocess.run(["/bin/bash", "-c", command], env=env, check=False)
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual([n for n in os.listdir(backup_dir) if n.endswith(".dump")], [])
+        # The half-written .dump.tmp must go too: each failed night left a partial copy of the database on the disk.
+        self.assertEqual(os.listdir(backup_dir), [])
 
 class ProgressWatchdogDropinTests(unittest.TestCase):
     """Daemon audit D3: the units of the daemons that use hams_config.ProgressWatchdog get Type=notify and WatchdogSec= (without it the
