@@ -5064,6 +5064,16 @@ class HostClassTests(unittest.TestCase):
         )
 
 
+class BackupSelftestUnitWindowTests(unittest.TestCase):
+    """The weekly timer starts between 07:30 and 08:15 UTC and the pgBackRest full backup starts at 13:13 UTC (pgbackrest locks are not
+    shared with this unit: it has its own PrivateTmp), so the unit must be killed well before then: 08:15 plus the timeout stays under 13:00."""
+
+    def test_timeout_ends_before_the_daily_full_backup(self):
+        unit = [s for s in infra.MANIFEST["static_files"] if s["path"].endswith("hams-backup-selftest.service")][0]["content"]
+        hours = int(re.search(r"^TimeoutStartSec=(\d+)h$", unit, re.M).group(1))
+        self.assertLessEqual(8.25 + hours, 13.0)
+
+
 class BackupSelftestDirectoryTests(unittest.TestCase):
     """hams-backup-selftest.service lists /var/lib/hams-backup-selftest in ReadWritePaths; systemd fails the unit at namespace setup
     (status 226) when a ReadWritePaths directory is missing, and nothing created it. The state directory is 755 because the
