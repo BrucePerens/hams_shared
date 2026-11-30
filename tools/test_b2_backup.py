@@ -400,6 +400,34 @@ class ConfigSetTests(_Env):
         self.assertNotIn("hunter2", out + err + json.dumps(_load(cfg.restore_status_path)))
 
 
+class RestoreTestPrimaryDatabaseTests(_Env):
+    """Tests [@ANCHOR: b2_backup:restore_test]: the weekly restore test restores the primary database every week."""
+
+    def test_the_primary_database_is_restored_every_week_not_one_week_in_four(self):
+        os.makedirs(self.t("tenants.d"))
+        for name in ("parking", "perens_com", "postopen_org"):
+            with open(self.t("tenants.d", f"{name}.json"), "w") as f:
+                json.dump({"name": name}, f)
+        cfg = bb.load_config(self.config(databases=["hams_prod"],
+                                         restore_test={"sample_files": 0, "verify_percent": 1, "database": True}))
+        os.makedirs(cfg.state_dir)
+        with open(cfg.fingerprint_path, "w") as f:
+            f.write(bb.fingerprint(PASSWORD) + "\n")
+        week_one = bb.datetime.datetime(2026, 11, 2, 6, 30, tzinfo=bb.datetime.timezone.utc)
+        for weeks in range(8):
+            restored = []
+            snap = {"rootEntry": {"obj": "k1"}, "startTime": "2026-11-01T00:00:00Z"}
+            now = week_one + bb.datetime.timedelta(weeks=weeks)
+            with unittest.mock.patch.object(bb, "now_utc", return_value=now), \
+                    unittest.mock.patch.object(bb, "latest_snapshot", return_value=snap), \
+                    unittest.mock.patch.object(bb.Runner, "run", return_value=subprocess.CompletedProcess([], 0, "", "")), \
+                    unittest.mock.patch.object(bb, "restore_database_test",
+                                               side_effect=lambda c, e, source, *a: restored.append(source.database)
+                                               or {"database": source.database, "tables": 1}):
+                bb.cmd_restore_test(cfg, bb.Runner())
+            self.assertIn("hams_prod", restored, f"week offset {weeks}: restored only {restored}")
+
+
 if __name__ == "__main__":
     unittest.main()
 
