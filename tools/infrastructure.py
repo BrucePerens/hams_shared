@@ -10170,10 +10170,14 @@ Type=oneshot
 User=hamsd_club_crawl
 Group=hamsd_club_crawl
 WorkingDirectory=/opt/hams/daemons/club_crawl
-# One run a day (club.crawl.timer): up to 300 sites at a few requests each, 6 s apart per host, but a site whose pages
-# are not due costs no request, and a model call is made only for a new or changed page (the page registry,
-# ham_events ham.scanned.page). The run caps below equal the daily caps, so one run may use the whole day's allowance.
-TimeoutStartSec=8h
+# Two runs a day (club.crawl.timer, 03:15 and 15:15): up to 500 sites each (the daemon's per-run ceiling), 1000 a day. The day's
+# caps live in Odoo (the sum of today's runs), so the second run gets what the first left. Fetching is cheap: at most 4 pages a
+# site, 2 s between any two requests and 6 s per host, so 500 sites take about an hour, and a page not due costs no request. The
+# time goes to the model: a call is made only for a new or changed page (the page registry, ham_events ham.scanned.page), about
+# 1 to 2 minutes each, 400 calls a run, and one call times out at 300 s. TimeoutStartSec=10h keeps a worst-case run inside its
+# 12 h slot so the next one is never skipped as "already active"; a run cut off by it loses nothing, since every site is recorded
+# in Odoo as it is handled.
+TimeoutStartSec=10h
 
 # main.py and hams_config.py read SYSTEM_USER_AGENT, ODOO_URL and DB_NAME; nothing else of core.env,
 # db.env or odoo.env is used, so none is loaded.
@@ -10185,7 +10189,7 @@ Environment="ODOO_KEY_FILE=/opt/hams/etc/keys/club_crawl/club_crawl_service_inte
 # calendars are read (the crawl logs one line and goes on).
 LoadCredential=google_calendar_api_key:/etc/hams-club-crawl/google_calendar_api_key
 Environment="PYTHONPATH=/opt/hams/daemons"
-Environment="DAEMON_ARGS=--max-sites=300 --max-sites-per-day=300 --max-model-calls-per-run=400 --max-model-calls-per-day=400"
+Environment="DAEMON_ARGS=--max-sites=500 --max-sites-per-day=1000 --max-model-calls-per-run=400 --max-model-calls-per-day=800"
 
 ExecStartPre=/usr/bin/python3 /opt/hams/daemons/club_crawl/main.py --start-test
 # Web Bot Auth: this account signs its requests to third-party servers with its own key (daemons/web_bot_auth.py); the
@@ -10204,21 +10208,22 @@ SyslogIdentifier=club.crawl
             "environments": ["prod"],
         },
         {
-            # Cadence: once a day. No page is requested more than once a week whatever this timer does: the page
+            # Cadence: twice a day. No page is requested more than once a week whatever this timer does: the page
             # registry (ham_events ham.scanned.page) decides per page, so a firing with nothing due costs one Odoo call.
-            # A run visits at most 300 due sites (the daily cap), so the registry's 4,693 crawlable rows take about 16
-            # days for the first full pass, after which only sites with a due page come due, and an unchanged page
-            # costs a conditional request and no model call.
+            # A run visits at most 500 due sites and the day at most 1000 (Odoo's daily cap), so the registry's ~4,650
+            # crawlable rows take about 5 days for a full pass, after which only sites with a due page come due, and an
+            # unchanged page costs a conditional request and no model call.
             # Persistent=false: a missed run is skipped, never replayed as a burst after downtime.
             "path": "/opt/hams/systemd/club.crawl.timer",
             "external_fetch": "activates club.crawl.service",
             "opt_in": "activates club.crawl.service, which fetches third-party sites and spends Claude Code quota",
             "content": """\
 [Unit]
-Description=Hams.com Automatic Club Website Crawl (daily; a run with nothing due spends nothing)
+Description=Hams.com Automatic Club Website Crawl (twice a day; a run with nothing due spends nothing)
 
 [Timer]
 OnCalendar=*-*-* 03:15:00
+OnCalendar=*-*-* 15:15:00
 Persistent=false
 RandomizedDelaySec=10m
 

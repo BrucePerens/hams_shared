@@ -3823,6 +3823,26 @@ class CrawlClaudeWrapperTests(unittest.TestCase):
                 self.assertNotIn("hamsd_club_crawl", entry.get("content") or "", entry["path"])
 
 
+class ClubCrawlCapacityTests(unittest.TestCase):
+    """The club crawl runs twice a day for 1000 sites and 800 model calls a day (a backlog of overdue sites made clubs wait days)."""
+
+    def _file(self, path):
+        return next(e for e in infra.MANIFEST["static_files"] if e["path"] == path)["content"]
+
+    def test_the_unit_asks_for_a_thousand_sites_a_day_in_runs_the_timeout_allows(self):
+        unit = self._file("/opt/hams/systemd/club.crawl.service")
+        args = re.search(r'DAEMON_ARGS=([^"]+)"', unit).group(1)
+        self.assertIn("--max-sites=500 --max-sites-per-day=1000 ", args + " ")
+        self.assertIn("--max-model-calls-per-run=400 --max-model-calls-per-day=800", args)
+        hours = int(re.search(r"^TimeoutStartSec=(\d+)h$", unit, re.M).group(1))
+        timer = self._file("/opt/hams/systemd/club.crawl.timer")
+        slots = re.findall(r"^OnCalendar=\*-\*-\* (\d\d):(\d\d):00$", timer, re.M)
+        self.assertEqual(len(slots), 2)
+        gap = (int(slots[1][0]) - int(slots[0][0])) % 24
+        # A worst-case run, plus the timer's 10 minute random delay, ends before the next slot opens.
+        self.assertLess(hours + 1 / 6, min(gap, 24 - gap))
+
+
 class TriageClaudeWrapperTests(unittest.TestCase):
     """Tests [@ANCHOR: infrastructure:triage_claude_wrapper_pins_sandbox]
 
