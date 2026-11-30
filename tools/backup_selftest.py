@@ -276,7 +276,7 @@ class Context:
     def pgbackrest_argv(self, *args: str) -> list:
         pg = self.cfg["pgbackrest"]
         argv = [pg["bin"]] + list(pg["options"]) + [f"--stanza={pg['stanza']}"]
-        if pg.get("repo"):
+        if pg.get("repo") and "check" not in args:  # `check` rejects --repo (pgBackRest 2.59): it checks every configured repository
             argv.append(f"--repo={pg['repo']}")
         return argv + list(args)
 

@@ -449,6 +449,19 @@ class FakePgbackrestTests(unittest.TestCase):
             json.dump(raw, f)
         return path
 
+    def test_check_is_run_without_repo_because_pgbackrest_rejects_it_for_that_command(self):
+        # pgBackRest 2.59 (hams1): `check --repo=2` fails with "option 'repo' not valid for command 'check'" (found 2026-11-30).
+        with open(self.fake, "w") as f:
+            f.write("#!/bin/sh\nfor a in \"$@\"; do case \"$a\" in --repo=*) echo \"option 'repo' not valid for command 'check'\" >&2; exit 31;; esac; done\nexit 0\n")
+        with open(self.config()) as f:
+            raw = json.load(f)
+        raw["pgbackrest"]["repo"] = 2
+        with open(os.path.join(self.tmp, "c2.json"), "w") as f:
+            json.dump(raw, f)
+        out, err = io.StringIO(), io.StringIO()
+        code = bs.main(["--config", os.path.join(self.tmp, "c2.json"), "run"], out=out, err=err)
+        self.assertEqual((code, out.getvalue().splitlines()[0][:4]), (0, "PASS"), out.getvalue())
+
     def test_failure_names_the_stage_and_scrubs_a_key_the_tool_echoed(self):
         out, err = io.StringIO(), io.StringIO()
         code = bs.main(["--config", self.config(), "run"], out=out, err=err)
