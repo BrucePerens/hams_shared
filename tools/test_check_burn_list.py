@@ -4985,6 +4985,23 @@ def test_xpath_with_an_invalid_position_value_is_forbidden():
     assert any("INVALID XPATH position" in e for e in errors)
 
 
+def test_xpath_position_move_is_allowed():
+    xml = (
+        "<odoo>\n"
+        '    <record id="v" model="ir.ui.view">\n'
+        '        <field name="name">View</field>\n'
+        '        <field name="model">ham.qso</field>\n'
+        '        <field name="arch" type="xml">\n'
+        "            <!-- [@ANCHOR: COMM_test] -->\n"
+        '            <xpath expr="//main" position="replace"><div><xpath expr="//main/p" position="move"/></div></xpath>\n'
+        "        </field>\n"
+        "    </record>\n"
+        "</odoo>\n"
+    )
+    errors, _warnings = _scan_file(xml, "my_view.xml")
+    assert not any("INVALID XPATH position" in e for e in errors)
+
+
 def test_a_field_element_without_a_name_attribute_is_forbidden():
     xml = (
         "<odoo>\n"

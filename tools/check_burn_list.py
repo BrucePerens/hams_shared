@@ -4434,6 +4434,7 @@ def scan_file(filepath, is_odoo_module=False):
                     "before",
                     "after",
                     "attributes",
+                    "move",  # Odoo moves the matched node into the new content of an enclosing replace/before/after/inside
                 ):
                     errors_found.append(f"Line {node.lineno}: INVALID XPATH position.")
                 if node.tag == "field" and "name" not in node.attrs:
