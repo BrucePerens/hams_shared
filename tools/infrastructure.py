@@ -11006,6 +11006,8 @@ WantedBy=multi-user.target
             # may write only /opt/hams/spool among the places the monitor can read. Without the explicit path a missing
             # file would fall back to the sample list shipped next to the daemon (Docker, /home, /tmp, /var ...); with it
             # the daemon halts and says so. No writable path of its own: it reads the list and writes to Odoo over HTTP.
+            # HAMS_GITHUB_PAT_PATH: the credential-expiry check reads the ticket-triage GitHub token (hand-placed, odoo:odoo 0600 in the
+            # flat key directory, which this account cannot enter); the operator copies it into the family directory, group-readable.
             # It queries root DNS servers every 5 minutes and api.github.com once a day, hence external_fetch (never
             # started on a test host).
             "path": "/opt/hams/systemd/pager-os-monitor.service",
@@ -11047,6 +11049,7 @@ EnvironmentFile=/opt/hams/etc/keys/pager_monitor/pager_monitor_db.env
 EnvironmentFile=/opt/hams/etc/site_monitor.env
 Environment=ODOO_URL=http://odoo:8069
 Environment=PAGER_KEY_ENV_FILE=/opt/hams/etc/keys/pager_monitor/pager_duty.env
+Environment=HAMS_GITHUB_PAT_PATH=/opt/hams/etc/keys/pager_monitor/github_pat_ticket_triage.token
 Environment=PAGER_CONFIG_PATH=/opt/hams/spool/pager_duty/pager_config.json
 Environment=PYTHONDONTWRITEBYTECODE=1
 Environment=PYTHONUNBUFFERED=1

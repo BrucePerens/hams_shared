@@ -6330,6 +6330,7 @@ class PagerMonitorAccountTests(unittest.TestCase):
         self.assertEqual((self._values("User"), self._values("Group")), (["hamsd_pager_monitor"], ["hamsd_pager_monitor"]))
         self.assertNotIn(self.UNIT, infra.SHARED_ODOO_ACCOUNT_UNITS)
         self.assertIn("PAGER_KEY_ENV_FILE=/opt/hams/etc/keys/pager_monitor/pager_duty.env", self._values("Environment"))
+        self.assertIn("HAMS_GITHUB_PAT_PATH=/opt/hams/etc/keys/pager_monitor/github_pat_ticket_triage.token", self._values("Environment"))
 
     def test_the_directories(self):
         directories = {d["path"]: (d["owner"], d["provision_mode"]) for d in infra.MANIFEST["directories"]}
