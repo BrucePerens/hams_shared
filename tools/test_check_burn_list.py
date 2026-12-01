@@ -4985,21 +4985,39 @@ def test_xpath_with_an_invalid_position_value_is_forbidden():
     assert any("INVALID XPATH position" in e for e in errors)
 
 
-def test_xpath_position_move_is_allowed():
-    xml = (
+def _move_view(spec):
+    return (
         "<odoo>\n"
         '    <record id="v" model="ir.ui.view">\n'
         '        <field name="name">View</field>\n'
         '        <field name="model">ham.qso</field>\n'
         '        <field name="arch" type="xml">\n'
         "            <!-- [@ANCHOR: COMM_test] -->\n"
-        '            <xpath expr="//main" position="replace"><div><xpath expr="//main/p" position="move"/></div></xpath>\n'
+        f"            {spec}\n"
         "        </field>\n"
         "    </record>\n"
         "</odoo>\n"
     )
+
+
+def test_xpath_position_move_is_allowed_as_a_direct_child_of_a_spec():
+    for position in ("inside", "replace", "before", "after"):
+        xml = _move_view(f'<xpath expr="//main/div" position="{position}"><xpath expr="//main/p" position="move"/></xpath>')
+        errors, _warnings = _scan_file(xml, "my_view.xml")
+        assert not any("INVALID XPATH position" in e for e in errors), position
+
+
+def test_xpath_position_move_at_the_top_level_is_forbidden():
+    # Odoo's apply_inheritance_specs raises "Invalid position attribute: 'move'" for a top-level spec.
+    errors, _warnings = _scan_file(_move_view('<xpath expr="//main/p" position="move"/>'), "my_view.xml")
+    assert any("INVALID XPATH position" in e for e in errors)
+
+
+def test_xpath_position_move_nested_inside_new_content_is_forbidden():
+    # Odoo moves only the direct children of a spec; one nested in new content stays a literal <xpath> element.
+    xml = _move_view('<xpath expr="//main" position="replace"><div><xpath expr="//main/p" position="move"/></div></xpath>')
     errors, _warnings = _scan_file(xml, "my_view.xml")
-    assert not any("INVALID XPATH position" in e for e in errors)
+    assert any("INVALID XPATH position" in e for e in errors)
 
 
 def test_a_field_element_without_a_name_attribute_is_forbidden():

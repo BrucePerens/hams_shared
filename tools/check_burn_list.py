@@ -4434,7 +4434,12 @@ def scan_file(filepath, is_odoo_module=False):
                     "before",
                     "after",
                     "attributes",
-                    "move",  # Odoo moves the matched node into the new content of an enclosing replace/before/after/inside
+                ) and not (
+                    # Odoo moves the matched node only when it is a direct child of a replace/before/after/inside spec: at the top
+                    # level "move" is an invalid position, and nested deeper in new content it stays a literal <xpath> element.
+                    node.attrs.get("position") == "move"
+                    and node.parent is not None
+                    and node.parent.attrs.get("position") in ("inside", "replace", "before", "after")
                 ):
                     errors_found.append(f"Line {node.lineno}: INVALID XPATH position.")
                 if node.tag == "field" and "name" not in node.attrs:
