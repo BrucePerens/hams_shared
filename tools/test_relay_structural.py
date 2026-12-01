@@ -202,6 +202,23 @@ class OverlayTests(unittest.TestCase):
         self.assertNotIn("pull request edit", open(built).read())
         self.assertEqual(self.git_worktrees(), 1)  # the temporary main checkout is gone again
 
+    def test_a_run_does_not_wait_for_another_runs_bootstrap(self):
+        """The bootstrap lock held by another run (a cold build of ten minutes or more): this run goes on cold at once instead of queueing behind it."""
+        import fcntl
+        import threading
+
+        key = "relaytest"
+        os.makedirs(self.base, exist_ok=True)
+        with open(os.path.join(self.base, key + ".bootstrap.lock"), "a+") as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            worker = threading.Thread(target=rs._bootstrap_base, args=(self.base, key, self.repo, self.env), daemon=True)
+            worker.start()
+            worker.join(10)
+            blocked = worker.is_alive()
+        worker.join(10)
+        self.assertFalse(blocked, "_bootstrap_base waited on a bootstrap lock held by another run")
+        self.assertEqual(self.stack(), [])
+
     def git_worktrees(self):
         out = subprocess.run(["git", "-C", self.repo, "worktree", "list"], capture_output=True, text=True).stdout
         return len(out.strip().splitlines())
