@@ -215,14 +215,18 @@ def _overlay_run(base, key, repo_root, environ, promote):
 
 def _bootstrap_base(base, key, repo_root, environ):
     """No warm base exists and this run is not main: build the base from `origin/main` first (a detached worktree of it, beside the sibling repositories of
-    `repo_root`), under one exclusive lock so that runs arriving together build it once, and never from this run's own tree. A failure leaves no base and the run goes on cold."""
+    `repo_root`), under one exclusive lock so that runs arriving together build it once, and never from this run's own tree. A failure leaves no base and the run goes on cold.
+    A run that finds the lock held does not wait for it (a cold build is ten minutes or more, and a chain of waiters timed out the gates' step): it goes on cold at once."""
     sha = _run(["git", "rev-parse", "--verify", "origin/main"], repo_root, None)
     if sha.returncode != 0:
         return
     with open(os.path.join(base, key + ".bootstrap.lock"), "a+") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return  # another run is building the base: do not queue behind it
         if warm_build.current_stack(base, key):
-            return  # another run built it while this one waited
+            return  # another run built it since the caller looked
         parent = os.path.dirname(os.path.abspath(repo_root))
         scratch = tempfile.mkdtemp(prefix="hams-relay-base-", dir=os.path.dirname(os.path.abspath(base)) if lint_cache.in_ram(base, environ) else None)
         main_root = os.path.join(scratch, os.path.basename(os.path.abspath(repo_root)))
