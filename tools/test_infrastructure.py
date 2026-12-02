@@ -9189,6 +9189,20 @@ class NginxFrontEndManifestTests(_TmpDirTestCase):
             ],
         )
 
+    def test_hook_creates_the_ban_lists_the_site_file_includes_and_never_overwrites_one(self):
+        sites, conf = self._stage()
+        infra.hook_enable_nginx_front_end({}, "", conf, MagicMock())
+        for name in ("bans.geo", "exempt.geo"):
+            self.assertTrue(os.path.isfile(os.path.join(self.tmp, name)), name)
+        with open(os.path.join(self.tmp, "exempt.geo"), encoding="utf-8") as handle:
+            self.assertIn("127.0.0.0/8 1;", handle.read())
+        bans = os.path.join(self.tmp, "bans.geo")
+        with open(bans, "w", encoding="utf-8") as handle:
+            handle.write("203.0.113.9 1; # hams-scanner\n")
+        infra.hook_enable_nginx_front_end({}, "", conf, MagicMock())
+        with open(bans, encoding="utf-8") as handle:
+            self.assertEqual(handle.read(), "203.0.113.9 1; # hams-scanner\n")
+
     def test_hook_does_not_enable_nginx_when_the_config_test_fails(self):
         self._stage()
         conf = os.path.join(self.tmp, "hams-tunnel-origin.conf")

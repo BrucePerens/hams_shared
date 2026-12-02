@@ -703,6 +703,29 @@ NGINX_SITES_ENABLED = "/etc/nginx/sites-enabled"
 NGINX_SITES_TO_DISABLE = ("default", "acme-only.conf")
 
 
+# The two address lists hams-tunnel-origin.conf (and the SNI router) include: bans.geo is written by fail2ban's action (hams_com
+# nginx/prod/ban/hams-ban-file), exempt.geo is the never-ban/never-limit list (hams_com nginx/prod/ban/exempt.geo, same content).
+# nginx refuses to load without them, so a host that gets the site file gets empty lists if it has none; an existing file is never
+# touched (a live bans.geo holds the current bans).
+NGINX_BAN_LISTS = {
+    "bans.geo": "# Written by hams-ban-file (fail2ban's action). One \"<address> 1;\" per active ban.\n",
+    "exempt.geo": (
+        "# Never banned, never rate limited (hams_com nginx/prod/ban/exempt.geo is the production list).\n"
+        "127.0.0.0/8 1;\n::1/128 1;\n10.0.0.0/8 1;\n172.16.0.0/12 1;\n192.168.0.0/16 1;\n100.64.0.0/10 1;\n"
+    ),
+}
+
+
+def _ensure_nginx_ban_lists(directory):
+    """Creates each list of NGINX_BAN_LISTS in `directory` unless it exists."""
+    for name, content in NGINX_BAN_LISTS.items():
+        target = os.path.join(directory, name)
+        if not os.path.exists(target):
+            with open(target, "w", encoding="utf-8") as handle:
+                handle.write(content)
+            os.chmod(target, 0o644)
+
+
 # [@ANCHOR: infrastructure:hook_enable_nginx_front_end]
 def hook_enable_nginx_front_end(env_vars, dest_dir, path, run_cmd_func):
     """Turns on the loopback buffering reverse proxy in front of Odoo (hams_com
@@ -722,6 +745,7 @@ def hook_enable_nginx_front_end(env_vars, dest_dir, path, run_cmd_func):
         return
     try:
         os.makedirs(sites_enabled, exist_ok=True)
+        _ensure_nginx_ban_lists(os.path.dirname(path))
         # What each touched entry was (a link target, or None for absent), to put back if `nginx -t` fails.
         touched = [os.path.join(sites_enabled, name) for name in NGINX_SITES_TO_DISABLE] + [link]
         previous = {p: os.readlink(p) if os.path.islink(p) else None for p in touched}
