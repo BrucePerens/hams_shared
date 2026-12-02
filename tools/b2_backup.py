@@ -21,8 +21,8 @@ What goes up (all of it encrypted on this host before it leaves, so B2 only ever
     including the final one `tenant_ctl.py delete` takes before it removes an instance, which stays on
     disk and would otherwise exist nowhere else;
   * the static file tree of perens.com (optional path source), the origin of https://perens.com/static/;
-  * a logical dump of hams_prod (pgBackRest and hams.db.local.backup remain the primary database
-    backups; this one is the extra copy that lives outside the PostgreSQL cluster format);
+  * a logical dump of hams_prod (encrypted pgBackRest remains the primary database backup, the local plaintext
+    dump timer is gone; this one is the extra copy that lives outside the PostgreSQL cluster format);
   * /var/lib/hams/qso_recordings (optional path source, hams1 only): the Simulated Band QSO recordings
     (Ogg/Opus plus a .json sidecar each). Bruce's rule: data kept forever is backed up. Only finalised files go up
     (*.tmp in-progress files are ignored), and this source alone is kept FOREVER: its kopia policy keeps every

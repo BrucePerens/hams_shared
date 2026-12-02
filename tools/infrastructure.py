@@ -1180,7 +1180,6 @@ EXCEPTION_REPORT_EXCLUDED_UNITS = {
     "hams-tenant-backup.service": _TENANT_REASON,
     "hams-tenant-restore-test.service": _TENANT_REASON,
     "hams-pgbackrest-backup.service": _BACKUP_REASON,
-    "hams.db.local.backup.service": _BACKUP_REASON,
     "hams-b2-backup.service": _BACKUP_REASON,
     "hams-b2-restore-test.service": _BACKUP_REASON,
     "hams-b2-backup-check.service": _BACKUP_REASON,
@@ -1875,10 +1874,6 @@ SANDBOX_BASELINE_EXEMPTIONS = {
     "hams-pgbackrest-backup.service": (
         frozenset(SANDBOX_BASELINE),
         _ROOT_HOST_UNIT % "the privileged pgbackrest sidecar of ADR-0103: PostgreSQL's data directory is 0700 postgres:postgres, so it runs as root and drops to postgres itself",
-    ),
-    "hams.db.local.backup.service": (
-        frozenset(SANDBOX_BASELINE),
-        _ROOT_HOST_UNIT % "it runs pg_dump as the postgres account through runuser, which needs root",
     ),
     "hams-tenant-firewall.service": (
         frozenset(SANDBOX_BASELINE),
@@ -4585,7 +4580,7 @@ WantedBy=multi-user.target
             # backup.worker.service -- it needs to read PostgreSQL's own 0700
             # postgres:postgres data directory via `runuser -u postgres`, which
             # ProtectSystem=strict would forbid, the exact same reasoning
-            # hams.db.local.backup.service's own comment already gives for pg_dump.
+            # the interim pg_dump unit's comment (since removed) gave for pg_dump.
             # No EnvironmentFile=/Environment= on purpose: the only secrets it ever
             # handles (PGBACKREST_REPO1_S3_KEY/_SECRET) arrive per-request in the
             # spool file backup_worker writes, validated again by the sidecar script
@@ -5051,46 +5046,6 @@ WantedBy=timers.target
             "environments": ["prod", "test"],
         },
         {
-            "path": "/opt/hams/systemd/hams.db.local.backup.service",
-            "content": """\
-[Unit]
-Description=Nightly local pg_dump of the hams_prod database (interim safety net until the S3/B2 backup is configured)
-After=postgresql.service
-
-[Service]
-# Deliberately not sandboxed like the sync daemons: it runs pg_dump as the postgres account and writes a root-only
-# file under /opt/hams/backups, which ProtectSystem=strict would forbid. It holds no network access to speak of and
-# reads only the local database socket.
-Type=oneshot
-# systemd expands $NAME itself, so every literal dollar sign is doubled ($$); %% likewise stands for a literal %.
-ExecStart=/bin/bash -c 'set -euo pipefail; d=/opt/hams/backups/db-daily; install -d -m 700 $$d; f=$$d/hams_prod-$$(date -u +%%Y-%%m-%%d-%%H%%M).dump; trap "rm -f $$f.tmp" EXIT; runuser -u postgres -- pg_dump -Fc hams_prod > $$f.tmp; mv $$f.tmp $$f; chmod 600 $$f; ls -1t $$d/hams_prod-*.dump | tail -n +8 | xargs -r rm -f'
-StandardOutput=journal
-StandardError=journal
-SyslogIdentifier=hams.db.local.backup
-""",
-            "owner": "root:root",
-            "mode": "644",
-            "environments": ["prod"],
-        },
-        {
-            "path": "/opt/hams/systemd/hams.db.local.backup.timer",
-            "content": """\
-[Unit]
-Description=Nightly local pg_dump of the hams_prod database
-
-[Timer]
-OnCalendar=*-*-* 02:30:00
-Persistent=true
-RandomizedDelaySec=10m
-
-[Install]
-WantedBy=timers.target
-""",
-            "owner": "root:root",
-            "mode": "644",
-            "environments": ["prod"],
-        },
-        {
             # Off-site backup to Backblaze B2 (hams_shared/tools/b2_backup.py; hams_com docs/runbooks/b2_backup.md).
             # Host class b2_backup (hams1 only) AND opt_in: provisioning links these units but enables nothing,
             # so a host without the B2 key never runs them. They upload to our own bucket and fetch nothing
@@ -5192,7 +5147,7 @@ SyslogIdentifier=hams.b2.backup
 Description=Nightly off-site backup to Backblaze B2
 
 [Timer]
-# After hams.db.local.backup (02:30) and the tenant backup (03:10); well clear of the 00:00-00:20 UTC Odoo jobs.
+# After the tenant backup (03:10); well clear of the 00:00-00:20 UTC Odoo jobs.
 OnCalendar=*-*-* 03:45:00 UTC
 Persistent=true
 RandomizedDelaySec=15m
@@ -5924,7 +5879,7 @@ WantedBy=timers.target
         },
         {
             # Nightly pg_dump plus filestore archive of every tenant, with checksums, root-only.
-            # Deliberately not sandboxed for the same reason as hams.db.local.backup.service (runuser to
+            # Deliberately not sandboxed for the same reason as the pgbackrest sidecar (runuser to
             # postgres, writes a root-only directory). Reads and writes local files only.
             "path": "/opt/hams/systemd/hams-tenant-backup.service",
             "content": """\
