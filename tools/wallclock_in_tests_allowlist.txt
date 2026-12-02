@@ -2,3 +2,4 @@
 # One entry per line: <repo>/<path relative to the repo root>  # reason. A file listed here is not scanned.
 # Keep this short. Prefer process_time(), a counter, an injected clock or tokio::time::pause.
 hams_open/daemons/cloudflared/component-tests/test_termination.py  # exercises real cloudflared graceful-shutdown timing against a real child process; the elapsed time is the behaviour under test and cannot be faked
+hams_open/hardware/lenovo_yoga_c940_14iil/tests/test_camera_shutter_watch.py  # the behaviour under test is that notify() returns before a hung child sleeps 30 s; CPU time stays near zero while it blocks, so only the wall clock can show it (a2b84329a, #3629)
