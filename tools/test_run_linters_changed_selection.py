@@ -34,6 +34,9 @@ sys.path.insert(0, HERE)
 
 import run_linters  # noqa: E402
 
+# A limit on a hung run_linters child, not a wait: a run takes seconds on an idle box and over 120 s when the 32-thread box is at load 60+ (2026-12-01).
+SUBPROCESS_TIMEOUT = 900
+
 # Steps whose checkers read only the file types they name; a change to a file of another type
 # may leave them out. Every other step must run for a Python change under daemons/.
 STEPS_THAT_CANNOT_READ_PYTHON = {
@@ -196,7 +199,7 @@ class SelectionFixture(unittest.TestCase):
             capture_output=True,
             text=True,
             env=env,
-            timeout=120,
+            timeout=SUBPROCESS_TIMEOUT,
         )
 
     def selected(self, *changes, env_extra=None):
@@ -508,7 +511,7 @@ class ModuleChangeSelectionTests(SelectionFixture):
         os.symlink(os.path.join(self.shared), os.path.join(worktree, "hams_shared"))
         result = subprocess.run(
             [sys.executable, os.path.join(self.shared, "tools", "verify_anchors.py"), worktree],
-            cwd=worktree, capture_output=True, text=True, timeout=120,
+            cwd=worktree, capture_output=True, text=True, timeout=SUBPROCESS_TIMEOUT,
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
@@ -530,7 +533,7 @@ class ModuleChangeSelectionTests(SelectionFixture):
         env = dict(os.environ, HAMS_ALLOW_STALE_SHARED="1", HAMS_LINT_NO_LOCK="1", PYTHONDONTWRITEBYTECODE="1")
         result = subprocess.run(
             [sys.executable, os.path.join(worktree, "tools", "run_linters.py"), "--list-json"],
-            cwd=worktree, capture_output=True, text=True, env=env, timeout=120,
+            cwd=worktree, capture_output=True, text=True, env=env, timeout=SUBPROCESS_TIMEOUT,
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         import json
@@ -679,7 +682,7 @@ class EslintFromAnyLayoutTests(unittest.TestCase):
             capture_output=True,
             text=True,
             env=env,
-            timeout=120,
+            timeout=SUBPROCESS_TIMEOUT,
         )
 
     def test_a_clean_file_in_an_unrelated_layout_passes(self):
