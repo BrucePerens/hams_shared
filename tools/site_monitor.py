@@ -38,7 +38,7 @@ Configuration is read from the environment (the unit loads `/opt/hams/etc/site_m
 With no paging channel configured the monitor says so loudly on every run and exits 2, so the unit shows as failed
 instead of looking like protection that is not there.
 
-Exit status: 0 all checks pass (or fail only during maintenance); 1 at least one check fails; 2 no paging channel configured; 3 a page could not be
+Exit status: 0 all checks pass (or fail only during maintenance or for fewer than FAILS_BEFORE_PAGE runs in a row); 1 a check has failed FAILS_BEFORE_PAGE runs in a row; 2 no paging channel configured; 3 a page could not be
 delivered on any channel.
 """
 import http.client
@@ -522,7 +522,13 @@ def main(env=None, now=None, deps=None, host=None):
     else:
         state, messages = decide(load_state(state_path), results, now)
     configured = channels_configured(env)
-    status = 0 if all(ok for ok, _d in results.values()) else 1
+    # [@ANCHOR: site_monitor:flap_exit_zero]
+    # Exit 1 only once a check has failed FAILS_BEFORE_PAGE runs in a row (the incident is real and is being paged). A shorter
+    # flap is logged at ERROR but exits 0: a non-zero exit fails the unit and files a "Daemon failure" ticket for what the
+    # monitor already decided is not worth a page.
+    status = 1 if any(e.get("fails", 0) >= FAILS_BEFORE_PAGE for n, e in state.items() if n != INCIDENT) else 0
+    if status == 0 and not all(ok for ok, _d in results.values()):
+        logger.info("a check failed but fewer than %d runs in a row: logged, no page, unit exits 0", FAILS_BEFORE_PAGE)
     # [@ANCHOR: site_monitor:maintenance_exit_zero]
     # A planned restart is not a failure of this unit: a non-zero exit would leave hams-site-monitor.service "failed" for the
     # whole deploy window, and the failed-units checks report it. Exit 2 and 3 (cannot page) stay loud.
@@ -546,7 +552,7 @@ def main(env=None, now=None, deps=None, host=None):
     heartbeat = env.get("HAMS_MONITOR_HEARTBEAT_URL")
     # During maintenance the heartbeat is sent even though checks fail: the planned restart must not trip the
     # off-host dead-man page, and the monitor having run proves the host and timer are alive. It is capped by the flag.
-    if heartbeat and status == 0:
+    if heartbeat and status == 0 and (in_maintenance or all(ok for ok, _d in results.values())):
         ping_heartbeat(heartbeat, token=env.get("HAMS_MONITOR_HEARTBEAT_TOKEN"), **deps.get("heartbeat", {}))
     if heartbeat:
         run_status["heartbeat_warned_boot"] = ""
