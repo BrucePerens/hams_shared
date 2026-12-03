@@ -483,9 +483,9 @@ class MainTests(unittest.TestCase):
 
     def test_failure_pages_on_the_second_run_and_withholds_the_heartbeat(self):
         deps = self._deps(ok=False)
-        self.assertEqual(sm.main(env=self._env(), now=1000, deps=deps, host="hams1"), 1)
+        self.assertEqual(sm.main(env=self._env(), now=1000, deps=deps, host="hams1"), 0)
         self.assertEqual(self.sent, [])
-        self.assertEqual(sm.main(env=self._env(), now=1060, deps=deps, host="hams1"), 1)
+        self.assertEqual(sm.main(env=self._env(), now=1060, deps=deps, host="hams1"), 0)
         self.assertEqual(self.sent, [], "two failed minutes in a row are still a flap")
         self.assertEqual(sm.main(env=self._env(), now=1120, deps=deps, host="hams1"), 1)
         self.assertEqual(self.sent, [DOWN])
@@ -624,7 +624,7 @@ class MaintenanceTests(MainTests):
         deps = self._deps(ok=False)
         for step in range(5):
             sm.main(env=self._menv(flag), now=self.NOW + 60 * step, deps=deps, host="h")
-        self.assertEqual(sm.main(env=self._menv(os.path.join(self.tmp.name, "none")), now=self.NOW + 1500, deps=deps, host="h"), 1)
+        self.assertEqual(sm.main(env=self._menv(os.path.join(self.tmp.name, "none")), now=self.NOW + 1500, deps=deps, host="h"), 0)  # first failure after maintenance is a flap
         self.assertEqual(self.sent, [], "the first failing pass after maintenance is only failure number one")
         for step in (1560, 1620):
             sm.main(env=self._menv(os.path.join(self.tmp.name, "none")), now=self.NOW + step, deps=deps, host="h")
@@ -685,6 +685,14 @@ class MaintenanceTests(MainTests):
 
     def test_absent_flag_is_normal_operation(self):
         self.assertEqual(sm.read_maintenance(os.path.join(self.tmp.name, "none"), self.NOW)["state"], "absent")
+
+    def test_a_flap_shorter_than_the_page_threshold_exits_zero_so_no_daemon_failure_ticket(self):
+        # Tests [@ANCHOR: site_monitor:flap_exit_zero]. Ticket 114: single failed probes (reset, TLS alert) failed the unit.
+        down, up = self._deps(ok=False), self._deps(ok=True)
+        self.assertEqual(sm.main(env=self._env(), now=1000, deps=down, host="h"), 0)
+        self.assertEqual(sm.main(env=self._env(), now=1060, deps=down, host="h"), 0)
+        self.assertEqual(sm.main(env=self._env(), now=1120, deps=up, host="h"), 0)
+        self.assertEqual(self.sent, [])
 
     def test_failing_checks_during_maintenance_exit_zero_so_the_unit_does_not_fail(self):
         # Tests [@ANCHOR: site_monitor:maintenance_exit_zero]
