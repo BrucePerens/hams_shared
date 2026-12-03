@@ -273,6 +273,13 @@ class FindAnchorsInCodeTests(unittest.TestCase):
         code_anchors, *_rest = self._scan()
         self.assertIn("shack_console:jobs_x", code_anchors)
 
+    def test_hams_local_relays_hamsnet_tools_are_scanned_as_code_though_named_tools(self):
+        _write(os.path.join(self.tmp, "daemons", "hams_local_relay", "hamsnet", "tools", "lab.py"), "# [@ANCHOR: lab_e2e_x]\nclass X: pass\n")
+        _write(os.path.join(self.tmp, "daemons", "hams_local_relay", "other", "tools", "t.py"), "# [@ANCHOR: lab_other_y]\n")
+        code_anchors, *_rest = self._scan()
+        self.assertIn("hams_local_relay:lab_e2e_x", code_anchors)
+        self.assertNotIn("hams_local_relay:lab_other_y", code_anchors)
+
     def test_a_rust_test_file_included_by_path_is_scanned_for_tests_links(self):
         # A crate that keeps its unit tests in `foo.rs.test`, pulled in with
         # `#[cfg(test)] #[path = "foo.rs.test"] mod tests;` (daemons/hams_simulated_band does),

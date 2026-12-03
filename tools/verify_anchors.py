@@ -96,6 +96,8 @@ CODE_ISLANDS_UNDER_DOCS = [
     "daemons/hams_local_relay/tools",
     # hams_auth_gateway's Python tools (browser_check, client_matrix, install_config, ...): same pruning.
     "daemons/hams_auth_gateway/tools",
+    # hams_local_relay's HamsNet Python tools (lab_e2e.py: the LabStack anchor, hams_net_node.py): same pruning.
+    "daemons/hams_local_relay/hamsnet/tools",
 ]
 
 # Directories every os.walk below prunes before descending -- never real, first-party source or
