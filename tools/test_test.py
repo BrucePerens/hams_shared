@@ -2869,6 +2869,25 @@ class SiblingCheckoutSelectionTests(unittest.TestCase):
         self.assertIn(fresh, paths)
         self.assertNotIn(stale, paths)
 
+    def test_hams_com_tree_is_honoured_from_a_hams_open_checkout(self):
+        base = os.path.join(self.tmp, "wt", "hams_open")
+        stale = os.path.join(self.tmp, "hams_com")
+        fresh = os.path.join(self.tmp, "elsewhere", "fresh_com")
+        for d in (base, stale, fresh):
+            os.makedirs(d)
+        with patch.dict(os.environ, {"HAMS_COM_TREE": fresh, "HAMS_OPEN_TREE": base}):
+            paths = _test_runner.get_addons_path(base).split(",")
+        self.assertEqual(paths[1:], [base, fresh])
+
+    def test_a_tree_variable_naming_another_checkout_than_cwd_warns(self):
+        base = os.path.join(self.tmp, "hams_com")
+        os.makedirs(base)
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            _test_runner.default_worktree_trees(base, {"HAMS_COM_TREE": "/elsewhere/hams_com"})
+            _test_runner.default_worktree_trees(base, {"HAMS_COM_TREE": base})
+        self.assertEqual(err.getvalue().count("WARNING"), 1)
+
     def test_a_worktree_using_the_main_sibling_warns_loudly(self):
         """Tests [@ANCHOR: test:warn_if_sibling_is_not_beside_the_tree]"""
         main = os.path.join(self.tmp, "main_hams_open")

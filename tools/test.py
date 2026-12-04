@@ -1853,15 +1853,22 @@ def get_addons_path(base_dir):
 
     parent_dir, repo_root = resolve_repo_layout(base_dir)
     exclude_paths = {base_dir, repo_root}
-    # Explicit override: HAMS_OPEN_TREE names the sibling checkout to use instead of scanning.
-    override = os.environ.get("HAMS_OPEN_TREE", "").strip()
-    if override:
-        override = os.path.abspath(override)
-        if not os.path.isdir(override):
-            print(f"🛑 HAMS_OPEN_TREE={override} is not a directory.", file=sys.stderr)
+    # Explicit overrides: HAMS_OPEN_TREE / HAMS_COM_TREE name the sibling checkout to use instead of scanning.
+    # The variable naming base_dir itself is already on the path (a run from a hams_open worktree used to ignore
+    # HAMS_COM_TREE and test the shared hams_com while the log line printed the tree from the variable).
+    override = ""
+    for variable in ("HAMS_OPEN_TREE", "HAMS_COM_TREE"):
+        named = os.environ.get(variable, "").strip()
+        if not named:
+            continue
+        named = os.path.abspath(named)
+        if not os.path.isdir(named):
+            print(f"🛑 {variable}={named} is not a directory.", file=sys.stderr)
             sys.exit(2)
-        paths.append(override)
-        found_community = True
+        if os.path.realpath(named) != os.path.realpath(base_dir) and named not in paths:
+            paths.append(named)
+            override = named
+            found_community = True
     try:
         # The first match wins, so look in a fixed order: the plain `hams_open` first, then the rest by name.
         for item in sorted(os.listdir(parent_dir), key=lambda name: (name != "hams_open", name)):
@@ -3373,6 +3380,13 @@ def default_worktree_trees(base_dir, environ=None):
         if os.path.isdir(beside) and not environ.get(variable, "").strip():
             environ[variable] = beside
     own = {os.path.basename(base_dir): base_dir}
+    named = environ.get(f"{os.path.basename(base_dir).upper()}_TREE", "").strip()
+    if named and os.path.realpath(named) != os.path.realpath(base_dir):
+        print(
+            f"⚠️  WARNING: {os.path.basename(base_dir).upper()}_TREE={named} is not the current directory; the run tests "
+            f"{base_dir} (the current directory) and ignores that variable.",
+            file=sys.stderr,
+        )
     return tuple(own.get(name) or environ.get(f"{name.upper()}_TREE", "").strip() or None for name in ("hams_com", "hams_open"))
 
 
