@@ -66,11 +66,15 @@ Estimated size (my estimate, unmeasured): OpenSSH, about 400 to 800 lines of C: 
 
 Each end keeps the identity CRL (members) and the relay CRL (nodes), signed by the operating CAs, refreshed when online (the node already receives the signed deprecation list; the CRL can ride the same refresh; a client refreshes when the member opens hams.com). Verification uses the cached CRL; a certificate whose serial is listed is refused.
 
-PKIX-SSH fails hard once the CRL is past its `nextUpdate`: every login is refused until a fresh CRL is loaded. So the CRL window is the offline window: a node can run offline for at most the CRL validity (`nextUpdate` minus `thisUpdate`) plus whatever grace we add. Choices for the stale state: (a) fail closed exactly at `nextUpdate` (PKIX-SSH default, simplest); (b) fail open for a grace period of N days after `nextUpdate`, with a "CRL stale" banner and log, then closed (needs a PKIX-SSH patch and is our own in Dropbear); (c) fail open always (not recommended). A node that has never held a CRL fails closed unless the owner sets an explicit override. **Decision for Bruce: the CRL validity period that hams.com issues (it sets how long RF-only stations can run: longer means longer offline operation and a longer window for a revoked key; e.g. 7 or 30 days), the policy (a) or (b) with N, and whether a local administrator action may override a closed state in an emergency.**
+**Decided by Bruce: a node that cannot get a current CRL keeps using the old one. A stale CRL never locks out a certificate that is not on it** (no fail-closed, no grace timer, no override needed). PKIX-SSH refuses everything once the CRL is past its `nextUpdate`, so on PKIX-SSH the node needs a patch (or a config trick) that accepts an expired CRL as the last known list, and our Dropbear verifier simply ignores `nextUpdate` for the revocation decision (it still logs and shows the CRL age, so an operator can see it is old). A node that has never held any CRL has no list to apply and accepts certificates that chain to the roots; the package ships the CRL current at build time. Residual risk, accepted: a key revoked after the node's last refresh keeps working on that node until the node next gets a CRL.
+
+**CRL distribution (decided).** Nodes always fetch the CRL from `www.ham` over the unencrypted hams.com network, which may be carried over RF, and never from the internet. Reliable broadcast of the CRL over that network is a separate design: to-do `hams-net-reliable-broadcast-crl-first` (hams_com `night_shift_todo/`). This note only requires that the node stores the latest CRL it has received and a clock-safe `thisUpdate` check (an older CRL never replaces a newer one).
 
 **Clocks.** An offline node without a time source may have a wrong clock; certificate dates are checked against it. A node must refuse to treat a clock earlier than the build date (or the newest CRL `thisUpdate` it has seen) as valid, and say so in the log.
 
-### Browsers (no TLS: TLS encrypts)
+### Browsers (belongs to the web-over-RF to-do)
+
+The browser path is owned by the web-over-RF to-do (hams_com `night_shift_todo/`); this section is only the sketch it can start from.
 
 A browser cannot send an unencrypted TLS client certificate. Sketch: the node serves its page over plain HTTP; the page's JavaScript signs each request with the member's WebCrypto key (ECDSA P-256, the same key behind the member certificate; browser-held keys are non-extractable but can sign) and sends the request line, body hash, a node-supplied nonce and a counter, the signature, and the member's X.509 chain (cached in the page after the first request). The node checks the chain against its local roots, the CRL and the callsign allow-list, checks the signature over the request, the nonce and the counter (replay), and answers with a response MAC bound to the same nonce so the page can tell the node answered (the node proves itself the same way: it returns its own chain and a signature over the nonce, which the page verifies against the roots shipped with the page or an earlier cache). All of it is cleartext and signed, none is hidden. This is the standard HTTP request-signing pattern (HTTP Message Signatures, RFC 9421, with an X.509 `x5c`-style key reference). The page must be served by the node itself (not fetched from hams.com), so the roots come from the node's package. Details are a separate note.
 
@@ -83,6 +87,8 @@ Rejected: the OpenSSH-certificate designs (an SSH CA, or a hams.com endpoint tur
 ## Station identification (97.119)
 
 The callsign is in the clear in the server's chain (KEX reply) and the client's chain (first `publickey` request), and every packet is authenticated, so both stations are identified at the start. The certificate is sent once, so that is not enough for "at the end of a communication and at least every ten minutes". Required (47 CFR 97.119(a): identify every 10 minutes and at the end of the communication; not optional), small, in the two patched binaries: each end sends `SSH_MSG_DEBUG` (text `DE CALL`) at least every 9 minutes, sent also when the link is idle or stalled (queue it ahead of data), and `CALL` in `SSH_MSG_DISCONNECT` on a clean close. A crash or link loss sends no disconnect; the node's session log records the end time. The DEBUG text sits inside binary SSH framing; whether a monitor reading it counts as a publicly documented digital code (97.309, 97.119(b)(3)) must be decided, and the protocol and the none mode must be published. The callsign in the certificate may not be the transmitting station's callsign when a club call, another licensee's station, a portable indicator or a relay in the path is involved: the allow-list model needs a rule for that. Existing `hams-station-id` logging records only forwarded flows, not sessions ending on the node itself, so it is not identification by itself. Other rules not analysed here: control operator and remote control of the node (97.105, 97.109), third-party traffic from the internet reaching RF (97.115), already-encrypted data piped through `exec`, stations outside the US. I read the rules this way; Bruce decides.
+
+**Club and shared calls (decided).** The operator logs in with their own certificate; the station identifies with the configured club call (the callsign the node is licensed under), and the operator callsign from the certificate is written to the session log. So the periodic and closing identification messages carry the station's configured call, not the user certificate's.
 
 ## Out of scope and risks
 
@@ -97,10 +103,11 @@ The callsign is in the clear in the server's chain (KEX reply) and the client's 
 - Cloud KMS and Ed25519 do not matter any more (no new signing key), since the existing X.509 keys are used.
 - Nothing here is implemented. Facts about Dropbear, OpenSSH `cipher.c`, russh and the HamWAN and PKIX-SSH findings come from source files and pages read on 2026-12-04 or reported by the coordinator's research (marked above); first step if approved is to read HamWAN's patch, then the Dropbear `none` patch with a loopback test that a MAC failure kills the session and no other cipher is accepted, then the narrow verifier with a DER fuzzer.
 
-## Decisions for Bruce
+## Decisions
 
-1. Lead option: patch Dropbear (`none` from the first KEX, MAC kept, plus a narrow RFC 6187 verifier), interoperating with PKIX-SSH clients; second option PKIX-SSH plus a `none` patch on nodes with enough flash (2 to 2.5 MB compressed).
-2. CRL validity period, the stale policy (fail closed at `nextUpdate`, or grace of N days) and whether a local override exists.
-3. How club and shared calls map to certificates for station ID (the periodic and closing callsign message itself is required, 97.119(a)).
-4. Browser authentication offline by signed requests over plain HTTP served by the node (separate design note); shell from a terminal needs an extractable key or an exported certificate.
-5. The 97.113(a)(4) reading (a signature or MAC is authentication, not obscuring) is Bruce's call.
+Decided by Bruce: stale CRL keeps being used and never locks out (above); club and shared calls (operator logs in with own certificate, station identifies with the club call, operator call logged); CRL fetched from `www.ham` over the hams.com network, never the internet (reliable broadcast is `hams-net-reliable-broadcast-crl-first`); browser path belongs to the web-over-RF to-do; the Dropbear lead (patched `none` from the first KEX plus a narrow RFC 6187 verifier, interoperating with PKIX-SSH clients; second option PKIX-SSH plus a `none` patch where flash allows) is the coordinator's default unless Bruce objects.
+
+Still open for Bruce:
+
+1. Objection to the Dropbear lead, if any (PKIX-SSH needs 2 to 2.5 MB compressed on nodes).
+2. The 97.113(a)(4) reading (a signature or MAC is authentication, not obscuring).
