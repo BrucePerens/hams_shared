@@ -694,6 +694,24 @@ class MaintenanceTests(MainTests):
         self.assertEqual(sm.main(env=self._env(), now=1120, deps=up, host="h"), 0)
         self.assertEqual(self.sent, [])
 
+    def test_two_flaps_of_two_runs_each_never_page_and_never_exit_one(self):
+        # Tests [@ANCHOR: site_monitor:flap_exit_zero]
+        # The failure count restarts after a passing run: fail, fail, ok, fail, fail is never three in a row.
+        down, up = self._deps(ok=False), self._deps(ok=True)
+        for now, deps in ((1000, down), (1060, down), (1120, up), (1180, down), (1240, down), (1300, up)):
+            self.assertEqual(sm.main(env=self._env(), now=now, deps=deps, host="h"), 0, now)
+        self.assertEqual(self.sent, [])
+
+    def test_the_third_failed_run_exits_one_and_the_first_passing_run_after_it_exits_zero_with_the_heartbeat(self):
+        # Tests [@ANCHOR: site_monitor:flap_exit_zero]
+        down, up = self._deps(ok=False), self._deps(ok=True)
+        codes = [sm.main(env=self._env(), now=1000 + 60 * i, deps=down, host="h") for i in range(4)]
+        self.assertEqual(codes, [0, 0, 1, 1])
+        self.assertEqual(self.pings, [], "no heartbeat while a check fails, flap or not")
+        self.assertEqual(sm.main(env=self._env(), now=1240, deps=up, host="h"), 0)
+        self.assertEqual(self.pings, ["https://beat/ping"])
+        self.assertEqual(self.sent, [DOWN, BACK])
+
     def test_failing_checks_during_maintenance_exit_zero_so_the_unit_does_not_fail(self):
         # Tests [@ANCHOR: site_monitor:maintenance_exit_zero]
         # A non-zero exit leaves hams-site-monitor.service "failed", which the failed-units checks then report for the whole deploy.
