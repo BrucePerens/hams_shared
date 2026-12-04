@@ -16,6 +16,9 @@ yet and is skipped. The sha is a hams_com commit; in hams_open and hams_shared t
 `--for-files FILE...` prints, for each explain section citing an anchor defined in those files, its doc, heading, line range and
 whether it is current or stale (agents read these sections before changing the code).
 
+`--recheck-list [PATH]` writes the stale sections of all docs (anchors, code files, watched files, safety-critical docs marked) to
+PATH (default ~/workspace/tmp/reports/EXPLAIN_RECHECK.md) for the post-merge bug hunt, and exits 0.
+
 Advisory (lint_advisory.ADVISORY_STEPS): exit 1 lists problems, never blocks a merge.
 """
 
@@ -140,10 +143,10 @@ def _watched_changes(roots, sha, when, globs):
     return changed
 
 
-# [@ANCHOR: check_explain_freshness:check_docs]
-def check_docs(com_root):
-    """(problem lines, skipped doc names, unbound count) for every `docs/explain/*.md` of `com_root`. A problem is a stale or
-    missing anchor, a changed watched file, or a section citing anchors with no `Read against:`."""
+def _scan(com_root):
+    """(records, skipped doc names, unbound count). A record is one explain section with findings: {doc, heading, start, end, sha,
+    lines (problem text), anchors [(name, state, code path or "")], watched [rel path]}. A finding is a stale or missing anchor, a changed
+    watched file, or a section citing anchors with no `Read against:`."""
     roots = _roots(com_root)
     docs = sorted(glob.glob(os.path.join(com_root, "docs", "explain", "*.md")))
     parsed = {}
@@ -157,33 +160,74 @@ def check_docs(com_root):
     if wanted:
         for root in roots:
             index.update(ccf.build_anchor_index(root, wanted))
-    memo, problems, unbound = {}, [], 0
+    memo, records, unbound = {}, [], 0
     for path, sections in parsed.items():
         doc = os.path.basename(path)
         reported = set()
         for s in sections:
             unbound += len(s["unbound"])
             where = f"{doc}:{s['start']} {s['heading']}"
+            record = {"doc": doc, "heading": s["heading"], "start": s["start"], "end": s["end"], "sha": s["sha"], "lines": [], "anchors": [], "watched": []}
             if s["anchors"] and not s["sha"]:
-                problems.append(f"{where}: cites anchors but has no Read against")
-                continue
-            if not s["sha"]:
-                continue
-            when = _commit_time(roots, s["sha"])
-            if when is None:
-                problems.append(f"{where}: Read against {s['sha']} is not a commit of any checkout")
-                continue
-            for name, cite_lines in s["anchors"].items():
-                state = _anchor_state(name, s["sha"], when, index, memo)
-                if state != "current":
-                    problems.append(f"{doc}:{cite_lines[0]} {name}: {state} against {s['sha'][:10]} ({s['heading']})")
-            key = (s["sha"], tuple(s["watches"]))
-            if s["watches"] and key not in reported:
-                reported.add(key)
-                for rel in _watched_changes(roots, s["sha"], when, s["watches"]):
-                    problems.append(f"{doc}:{s['start']} watched file changed since {s['sha'][:10]}: {rel}")
+                record["lines"].append(f"{where}: cites anchors but has no Read against")
+            elif s["sha"]:
+                when = _commit_time(roots, s["sha"])
+                if when is None:
+                    record["lines"].append(f"{where}: Read against {s['sha']} is not a commit of any checkout")
+                    when = False
+                for name, cite_lines in s["anchors"].items() if when else ():
+                    state = _anchor_state(name, s["sha"], when, index, memo)
+                    if state != "current":
+                        record["lines"].append(f"{doc}:{cite_lines[0]} {name}: {state} against {s['sha'][:10]} ({s['heading']})")
+                        key = next((k for k in _keys(name) if k in index), None)
+                        record["anchors"].append((name, state, os.path.relpath(index[key].path, com_root) if key else ""))
+                key = (s["sha"], tuple(s["watches"]))
+                if when and s["watches"] and key not in reported:
+                    reported.add(key)
+                    for rel in _watched_changes(roots, s["sha"], when, s["watches"]):
+                        record["lines"].append(f"{doc}:{s['start']} watched file changed since {s['sha'][:10]}: {rel}")
+                        record["watched"].append(rel)
+            if record["lines"]:
+                records.append(record)
     skipped = [os.path.basename(p) for p in docs if p not in parsed]
-    return problems, skipped, unbound
+    return records, skipped, unbound
+
+
+# [@ANCHOR: check_explain_freshness:check_docs]
+def check_docs(com_root):
+    """(problem lines, skipped doc names, unbound count) for every `docs/explain/*.md` of `com_root`. A problem is a stale or
+    missing anchor, a changed watched file, or a section citing anchors with no `Read against:`."""
+    records, skipped, unbound = _scan(com_root)
+    return [line for r in records for line in r["lines"]], skipped, unbound
+
+
+# Docs on keying, RF boundary, access, money, privacy and retention: a stale section there is also listed in deploy-readiness PENDING.
+SAFETY_DOCS = frozenset({"privacy-and-minors.md", "security.md", "transmit-safety.md", "part97-compliance.md"})
+RECHECK_DEFAULT = os.path.expanduser("~/workspace/tmp/reports/EXPLAIN_RECHECK.md")
+
+
+# [@ANCHOR: check_explain_freshness:write_recheck_list]
+def write_recheck_list(com_root, path):
+    """Write the post-merge re-check list (markdown) to `path`: per stale section its doc, heading, lines, `Read against:` sha, the
+    stale or missing anchors with the code file behind each and the watched files that changed. Safety-critical docs are marked.
+    Returns the number of stale sections. The bug hunt reads this file (agents/skills/bug-hunt/SKILL.md)."""
+    records, skipped, _unbound = _scan(com_root)
+    head = (ccf._git_out(com_root, "rev-parse", "--short", "HEAD") or "?").strip()
+    out = ["# Explain re-check list", "", f"Generated by check_explain_freshness.py --recheck-list against hams_com {head}. Advisory; never blocks a merge.",
+           f"{len(records)} stale section(s) in {len({r['doc'] for r in records})} doc(s)."]
+    if skipped:
+        out.append(f"Not converted yet (no Read against): {', '.join(skipped)}.")
+    for doc in sorted({r["doc"] for r in records}):
+        out += ["", f"## {doc}" + ("  [SAFETY-CRITICAL: add one line to deploy-readiness PENDING]" if doc in SAFETY_DOCS else "")]
+        for r in (r for r in records if r["doc"] == doc):
+            out.append(f"### {r['heading']} (lines {r['start']}-{r['end']}, Read against {(r['sha'] or 'none')[:10]})")
+            out += [f"- anchor {name}: {state}" + (f"; code {code}" if code else "") for name, state, code in r["anchors"]]
+            out += [f"- watched file changed: {rel}" for rel in r["watched"]]
+            out += [f"- {line}" for line in r["lines"] if not r["anchors"] and not r["watched"]]
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write("\n".join(out) + "\n")
+    return len(records)
 
 
 # [@ANCHOR: check_explain_freshness:for_files]
@@ -230,11 +274,18 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("root", nargs="?", default=None, help="hams_com checkout (default: the current repo if it has docs/explain, else $HAMS_COM_TREE)")
     parser.add_argument("--for-files", nargs="+", metavar="FILE", help="list the explain sections citing anchors defined in these files")
+    parser.add_argument("--recheck-list", nargs="?", const=RECHECK_DEFAULT, metavar="PATH", help=f"write the stale sections as a markdown re-check list (default {RECHECK_DEFAULT}) and exit 0")
     args = parser.parse_args(argv)
     root = args.root
     if root is None:
         top = (ccf._git_out(".", "rev-parse", "--show-toplevel") or "").strip()
         root = next((r for r in (top, os.environ.get("HAMS_COM_TREE", "")) if r and os.path.isdir(os.path.join(r, "docs", "explain"))), top or ".")
+    if args.recheck_list:
+        if not os.path.isdir(os.path.join(root, "docs", "explain")):
+            print("[+] no docs/explain in this checkout, nothing to write")
+            return 0
+        print(f"[*] {write_recheck_list(root, args.recheck_list)} stale section(s) written to {args.recheck_list}")
+        return 0
     if args.for_files:
         lines = for_files(root, args.for_files)
         print("\n".join(lines) if lines else "no explain section cites an anchor defined in these files")

@@ -109,6 +109,22 @@ class ExplainFreshnessTest(unittest.TestCase):
         self.commit("behaviour")
         self.assertEqual(cef.main([self.root]), 1)
 
+    # Tests [@ANCHOR: check_explain_freshness:write_recheck_list]
+    def test_recheck_list_names_stale_section_anchor_code_and_watched_file(self):
+        out = os.path.join(self.tmp.name, "reports", "EXPLAIN_RECHECK.md")
+        self.assertEqual(cef.main([self.root, "--recheck-list", out]), 0)
+        self.assertIn("0 stale section(s)", open(out).read())
+        self.write("mod/code.py", CODE.replace("is_adult", "is_minor"))
+        self.write("mod/security/rules.csv", "a,b\nc,d\n")
+        self.commit("behaviour")
+        self.assertEqual(cef.main([self.root, "--recheck-list", out]), 0)
+        text = open(out).read()
+        self.assertIn("## doc.md", text)
+        self.assertIn("### One (lines 5-7", text)
+        self.assertIn("anchor mod:guard: stale; code mod/code.py", text)
+        self.assertIn("watched file changed: mod/security/rules.csv", text)
+        self.assertNotIn("SAFETY-CRITICAL", text)
+
 
 if __name__ == "__main__":
     unittest.main()
