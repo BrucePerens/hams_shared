@@ -1590,6 +1590,18 @@ class ProvisionSystemdOverrideTests(_TmpDirTestCase):
         infra.provision_odoo_systemd_override(run_cmd, {}, False)
         run_cmd.assert_not_called()
 
+    def test_the_odoo_override_carries_the_kernel_and_syscall_sandbox(self):
+        # docs/explain/security.md gap G13: odoo.service had only ProtectSystem/PrivateTmp/PrivateDevices/NoNewPrivileges.
+        # @resources stays allowed because Odoo workers call setrlimit (limit_memory_hard).
+        infra.provision_systemd_override(MagicMock(), {}, environment="prod", dest_dir=self.tmp)
+        with open(os.path.join(self.override_dir, "override.conf")) as f:
+            lines = f.read().splitlines()
+        for line in ("ProtectHome=true", "ProtectKernelTunables=true", "ProtectKernelModules=true",
+                     "ProtectControlGroups=true", "RestrictNamespaces=true", "LockPersonality=true",
+                     "RestrictRealtime=true", "NoNewPrivileges=true", "SystemCallFilter=@system-service",
+                     "SystemCallFilter=~@privileged"):
+            self.assertEqual(lines.count(line), 1, line)
+
     def test_odoo_override_restarts_on_failure(self):
         # Real incident, 2026-10-01: odoo.service had no Restart= at all, so a
         # transient PostgreSQL restart (check_registries()'s own pre-fork

@@ -12099,6 +12099,17 @@ WantedBy=timers.target
             "PrivateTmp": "true",
             "PrivateDevices": "true",
             "NoNewPrivileges": "true",
+            # docs/explain/security.md gap G13. Odoo's HOME and data dir are /var/lib/odoo, so ProtectHome costs it nothing.
+            # @resources stays allowed: Odoo workers call setrlimit (limit_memory_hard). Rehearsed with systemd-run on the dev box:
+            # a base install and a --workers=2 start run clean under every line here.
+            "ProtectHome": "true",
+            "ProtectKernelTunables": "true",
+            "ProtectKernelModules": "true",
+            "ProtectControlGroups": "true",
+            "RestrictNamespaces": "true",
+            "LockPersonality": "true",
+            "RestrictRealtime": "true",
+            "SystemCallFilter": ["@system-service", "~@privileged"],
             "KillSignal": "SIGINT",
             "TimeoutStopSec": "15",
             # Real incident, 2026-10-01: odoo.service had no Restart= at all
