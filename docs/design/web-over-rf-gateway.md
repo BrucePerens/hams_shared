@@ -75,7 +75,7 @@ RFC 9421 (https://www.rfc-editor.org/rfc/rfc9421) signs chosen components of a r
 
 ### 3.1 Scheme and origin
 
-`ham://host[:port]/path?query#fragment`: its own scheme, therefore its own origin `(ham, host, port)`, never the same as `http://host` or `https://host`; the browser's storage, permissions, service workers and cache key on the origin, so they are separate; cookies are not (section 3.5). Default port 8443. No userinfo (no passwords in URLs). The host is a `.ham` DNS name or a hams.com Net address. No automatic upgrade from `http://` to `ham://` and none the other way; a link decides. Semantics are HTTP (RFC 9110) over the TLS below. The scheme is specified in a HAM- RFC (section 7).
+`ham://host[:port]/path?query#fragment`: its own scheme, therefore its own origin `(ham, host, port)`, never the same as `http://host` or `https://host`; the browser's storage, permissions, service workers and cache key on the origin, so they are separate; cookies are not (section 3.5). Default port 8443. No userinfo (no passwords in URLs). The host is a `.ham` DNS name or a hams.com Net address. No automatic upgrade from `http://` to `ham://` and none the other way; a link decides. Semantics are HTTP (RFC 9110) over the TLS below. The scheme is specified in a HAM- RFC (section 8).
 
 ### 3.2 Transport
 
@@ -111,6 +111,8 @@ As in the ssh note, the callsign is in the clear in both certificates in every c
 
 ### 3.7 The browser patches: Firefox and Chromium, side by side
 
+The TLS-library and verifier rows below assume the C++ route (NSS, BoringSSL); section 7 re-estimates them for the Rust route, which is the recommendation.
+
 Targets (Bruce: "Patch chromium too"): Firefox and Chromium, each on desktop (Linux, macOS, Windows) and Android. iOS is out: every iOS browser must use WebKit, which cannot be patched. Chrome on Android blocks extensions, so a patched Chromium is the main route for Android users who do not want Firefox. I read the current trees (`mozilla-firefox/firefox` and `chromium/src`, sparse checkouts of 2026-12-04) and counted; the sizes are my estimates, low confidence, not measured by writing the patches. They are floors: they leave out the work in `content/`, `docshell`, `caps`, service workers, toolkit and the extension APIs that I did not read.
 
 | Part | Firefox | Chromium | Basis |
@@ -136,6 +138,47 @@ Targets (Bruce: "Patch chromium too"): Firefox and Chromium, each on desktop (Li
 
 **Member certificate in the browser, and the device key.** The member's current device key is a non-extractable WebCrypto key in IndexedDB (`device_keys.js`); the "Advanced" export (`cert_export.js`) issues a new certificate with a new extractable key and delivers a PKCS#12, so a `ham://` client certificate is a separate certificate the member exports once and imports into the browser (desktop: the NSS or OS store; Android: the system credential store, and I believe, unverified, that Firefox for Android has no PKCS#12 import UI of its own). In-browser enrolment (the browser generates the key and CSR and uses the existing enrolment endpoint) removes the export step and is the later step in the table.
 
+### 3.8 The switch: `ham://` is off by default (Bruce's question 2)
+
+Yes. `ham://` is disabled in every build until the user (or an administrator) turns it on, so a page that links to `ham://` or a phisher who tries it reaches only the people who opted in. Specification:
+- **Firefox:** boolean preference `network.protocol-handler.ham.enabled`, default `false`, visible in `about:config`; an enterprise policy (`policies.json`, a new `HamScheme` policy) can set it and lock it either way; on Android, where release builds hide `about:config`, a Settings toggle "Ham radio browsing (ham://)".
+- **Chromium:** a flag `chrome://flags/#enable-ham-scheme` (flags exist on desktop and on Android), default off, and an enterprise policy `HamSchemeEnabled` (default unset, which means off; set to false it locks it off); the Android Settings toggle as above.
+- **What the switch gates.** Off: the scheme is registered but every load fails before any DNS lookup or socket (a `ham://` address typed in the address bar opens a built-in page that explains what `ham://` is and how to enable it, not a web search; a `ham://` link, redirect or subresource is treated as an unknown scheme and does nothing; no request leaves the machine). On: the checks of sections 3.2 to 3.5 and 3.9 apply.
+- **First enable** shows the "authenticated, not encrypted: anyone can read this traffic" text once and asks for confirmation; a managed profile can skip it.
+- **No other user control.** The switch is the only setting. There is no preference for the allowed address prefixes (section 3.9), the suites, the roots or the CRL, and no policy for them; a test-only override exists only in test builds.
+- It also keeps stock-browser users unaffected: a stock browser has no `ham://` at all (unknown scheme).
+
+### 3.9 Destination check: only addresses in the hams.com network (Bruce's question 3)
+
+A browser cannot see the hops between itself and the server, so the rule is enforced on the destination, at connect time:
+- A `ham://` connection is allowed only if every address the host name resolved to (or the literal address in the URL) lies inside the hams.com address list of this section. The check runs after resolution and again on the connected socket's peer address, for every connection and every redirect hop (a redirect is a new request and goes through the same check; a `ham://` page that redirects to `http` or `https`, or an `http` or `https` response that redirects to `ham://`, is blocked, not followed). A pooled connection is reused only for the same checked address.
+- Always refused, whatever the list says: loopback, link-local, unique-local outside the list, RFC 1918 and other private IPv4, IPv4-mapped IPv6 (`::ffff:a.b.c.d`), NAT64 (`64:ff9b::/96`), multicast and the unspecified address. This keeps a `ham://` URL from probing the member's own LAN or being steered at it by DNS rebinding (an address change after the check also fails the peer-address check).
+- Resolution for `ham://` uses the system resolver or the node's resolver and never DNS over HTTPS or any other encrypted DNS (it would put encrypted traffic on RF and `.ham` does not exist in public DNS).
+
+**How it stops abuse.** The bolt means "authenticated, not encrypted, and on the ham network". Two things follow from the check. (1) A phishing or malware site on the Internet cannot use `ham://` to look like a trusted ham page: its address is outside the list, so the connection is refused before any TLS and before the bolt can appear (the certificate check alone would also refuse it, since the roots are pinned, but only after the connection, and it would not stop a legitimate certificate holder from hosting on an Internet address). (2) `ham://` cannot be turned into a scanner or a way into the visitor's own LAN, because a name that resolves to a private or loopback address is refused at connect time. Anything inside the list is a hams.com member or hub address, so a bad site there is traceable to a verified member and removable by hams.com. One caveat: the Internet-routable /48 gateways (ipv6 proposal: a /48 announced by the holder, $100 a year with admin review) are inside the /40 and reachable from the Internet; a bad actor with one of them could host a `ham://` site there, so the list is allowed to exclude them (open decision 10).
+
+**The list is not hard-coded.** The /40 is only known after ARIN allocates it (the proposal uses a documentation prefix as the example) and Bruce will add IPv6 blocks later. Method (proposed by Bruce):
+- A `ham-prefixes` document: a serial (monotonic integer), an issue time, and the list of prefixes (IPv6 and, if ever allowed, IPv4 CIDR blocks), signed by the hams.com key that the browser already pins for certificates. In practice the signature is by a list-signing certificate that chains to the pinned roots (Root A and the operating CAs are offline or access-limited; the roots do not sign lists directly), verified with the same verifier as `ham://` certificates.
+- The browser refuses a list whose serial is not higher than the one it holds (no rollback). It ships with a copy and refreshes from any gateway or relay over plain HTTP at a well-known path (`/.well-known/ham-prefixes`); the signature makes the transport irrelevant. Gateways and relays hold the list as a reliable-broadcast channel (hams_shared #1618, the same mechanism as the CRL), so it propagates over the hams.com network without the Internet.
+- If the browser cannot fetch a new list it keeps the last one, with no expiry (the same rule as the stale CRL). A browser that has never fetched one uses the shipped copy.
+- Refresh: at start and about daily while `ham://` is enabled and a network is reachable, and optionally when a server's response header announces a higher serial (the header is only a hint, the fetch is verified like any other).
+- No user-editable prefix preference and no policy for it; the on/off switch is the only user control (section 3.8).
+
+**Which blocks (open decision 10).** The hams.com member and hub space (the /40, split in the proposal into a /41 for member /60s and a /41 for hub /56s) and the IPv4 translation block inside it (`P:01::/48`, RFC 6052 format), through which AREDN mesh hosts appear, so no mesh `10.x` address is ever needed and none is allowed (mesh `10.x` addresses are private and not unique). 44Net (AMPRNet, 44.0.0.0/9 and 44.128.0.0/10): not by default. Its addresses are held by individual hams and parts are announced on the Internet, so they would let an Internet-side host in; the pinned-root certificate check would still stop impersonation, and a signed list update can add 44Net later without a browser release if Bruce wants it.
+
+**Alternative compared: RFC 3779 IP-address extensions in the relay CA certificate.** The CA certificate (and each server certificate) carries an `ipAddrBlocks` extension, and the browser checks that the connected address is inside the server certificate's blocks, which must be inside the CA's. Pros: the allowed addresses travel in the chain and are signed by it, so there is no separate list, no distribution channel and no rollback question; it is stronger per server (a certificate holder can be reached only at its own addresses, not just anywhere in the network). Cons: it needs RFC 3779 validation in the verifier (OpenSSL implements it; webpki, NSS and BoringSSL do not, and webpki rejects an unknown critical extension), so it is new code in every verifier; the relay CA certificate must be reissued with the extension, which touches the CA hierarchy; adding blocks means a new CA certificate pinned in each browser build, not a network update; every server certificate needs its addresses listed and reissued when renumbered. **Recommendation: the signed `ham-prefixes` list.** It reuses the pinned roots and the verifier, updates over the network, needs no CA change, and is the same shape as the CRL. RFC 3779 is a possible later hardening (per-server address binding), not a replacement.
+
+**Cost in each browser.**
+| | Firefox | Chromium |
+|---|---|---|
+| Address check at connect, and on the peer address | after resolution in `nsSocketTransport` / `nsHostResolver` results and on the connected `PRNetAddr`: 100 to 250 lines | in the `//net` connect job after host resolution (`TransportConnectJob`) and on the connected socket's peer address: 100 to 250 lines |
+| Redirect and scheme-crossing rules | channel redirect hooks, 50 to 150 | `URLRequest` redirect handling and the network service, 50 to 150 |
+| List verify, store, serial check | shared Rust crate (section 7): 150 to 300 | the same crate through cxx |
+| Fetch and refresh scheduler, persistence | a timer (`nsIUpdateTimerManager`) and a profile file: 200 to 400 | a browser-process fetch (`SimpleURLLoader`) and `PrefService` or a file: 200 to 400 |
+| Shipped copy, tests | 100 to 200 | 100 to 200 |
+| **Total (without tests)** | **about 600 to 1,300** | **about 600 to 1,300** |
+Android uses the same code in both. Low confidence.
+
 ## 4. Servers
 
 A `ham://` site is served by RFC 9150 TLS terminated by a separate supervised process in front of the application: the server-side `ham_proxy` (built on the `openssl` crate) or a process built from it. The same process answers plain HTTP on port 80 for stock browsers (section 2). It presents the server certificate (the relay CA's `serverAuth` certificate, callsign in the certificate), requests and verifies the client certificate against the pinned roots and cached CRL, binds sessions to the certificate thumbprint (section 3.5), adds `X-Ham-Station`, enforces the 9- and 5-minute caps and refuses TLS 1.2 and resumption. The application behind it runs on the same host and receives the verified callsign in a header the front sets and strips from every client request. Reaching Internet sites through a site gateway is not part of the `ham://` design.
@@ -152,12 +195,49 @@ A `ham://` site is served by RFC 9150 TLS terminated by a separate supervised pr
 ## 6. Placement and configuration footprint
 
 - **Far-side servers on hams-node (OpenWrt, AREDN):** a Rust front built from `ham_proxy` plus `libopenssl3` (1.8 to 2.6 MB compressed by architecture), the `openssl-util` package (`member_local.rs` shells out to `openssl`), the server certificate and key, cached roots and CRLs; uci: bind address, ports 80 and 8443 (both already allowed by `boundary.nft`), the application upstream, callsign. A wolfSSL build (about 0.65 MB, GPL-3.0, `--enable-nullcipher`) needs a port of the proxy that does not exist.
-- **OpenSSL version.** OpenSSL 3.4 or newer is the requirement for RFC 9150. OpenWrt's `openwrt-25.12` branch and `main` ship 3.5.9; `openwrt-24.10` ships 3.0.22 and cannot do it (Makefiles read 2026-12-04). AREDN 4.26.x is on OpenWrt 25.12 (explain doc), so it qualifies. An AREDN or OpenWrt image on 24.10 or older needs a newer OpenSSL package backported, or serves plain HTTP only.
+- **OpenSSL version (only if the C++ and OpenSSL path is kept; the Rust path of section 7 removes it).** OpenSSL 3.4 or newer is the requirement for RFC 9150. OpenWrt's `openwrt-25.12` branch and `main` ship 3.5.9; `openwrt-24.10` ships 3.0.22 and cannot do it (Makefiles read 2026-12-04). AREDN 4.26.x is on OpenWrt 25.12 (explain doc), so it qualifies. An AREDN or OpenWrt image on 24.10 or older needs a newer OpenSSL package backported, or serves plain HTTP only.
 - **Relay.** (The relay hosts `ham://` sites for its owner; it is a server here, not a browser gateway.) The relay uses rustls (ring), which has no RFC 9150, and its manifest deliberately keeps OpenSSL out of the default build (cross-compiling `openssl-sys` for armv7 needs armhf headers; there is an optional vendored `openssl` feature for that reason). The relay therefore starts and supervises a separate TLS process built from `ham_proxy` (its own OpenSSL, its own failure domain, no change to the relay's TLS stack) and drives it by configuration. Linking OpenSSL into the relay is the alternative and costs a vendored OpenSSL build on every target. The relay stays under the release hold.
 - **Browsers:** no footprint on the node; the modified browsers carry their own TLS patches (NSS or BoringSSL, section 3.7) and need no OpenSSL.
 - The boundary's ban on encrypted ports toward RF stays the safety net; `require_integrity_only` is the check inside every endpoint that terminates a `ham://` connection.
 
-## 7. HAM- RFC register
+## 7. Rust: one shared implementation (Bruce's question 1)
+
+**Is there Rust in the browsers today?** Yes, in both, which is why this is a realistic option.
+- **Firefox** (tree read 2026-12-04): Stylo, the CSS engine (`servo/components/style`); WebRender (`gfx/wr`); neqo, the QUIC and HTTP/3 stack (`netwerk/socket/neqo`, `netwerk/socket/neqo_glue`, whose `src/lib.rs` is 3,639 lines, called from `Http3Session.cpp` in `netwerk/protocol/http`); about 900 packages in `Cargo.lock`, and the same Rust builds for Android. neqo's TLS is NSS, through the `nss-rs` bindings, not rustls. `Cargo.lock` has no `rustls` and no `ring` today. The precedent for a TCP transport layer outside NSS is not neqo (UDP) but `nsSOCKSIOLayer` / `nsSOCKSSocketProvider` (an `nsISocketProvider` that pushes an NSPR layer).
+- **Chromium** (tree read 2026-12-04): Rust is allowed for first-party code ("Rust is considered just another tool; you may choose to use it at your own discretion", `docs/rust/README.md`); `cxx` is the standard C++/Rust bridge (`docs/rust/cxx.md`, `third_party/rust/cxx`) with Crubit as the experimental successor; `third_party/rust` carries `png`, `skrifa` and `font_types` (fontations), `qr_code`, `serde`, `bytes`, `hmac_sha256`, `zerocopy`, `lock_api`, `cxx` and others; it has no `rustls` and no `ring`. (I recall the third-party-crates policy dates from 2023; the docs I read do not say.) Crates are brought in with Chromium's `gnrt` tool and build rules.
+
+**rustls can do the RFC 9150 suites without forking it, except for two constants.** I wrote a spike (not part of this PR; about 70 lines for the suite) against rustls 0.24.0-dev.3 (`main`, read 2026-12-04) with its `ring` provider:
+- A custom `Tls13CipherSuite` is built from public fields (`common.suite = CipherSuite::TLS_SHA256_SHA256` or `TLS_SHA384_SHA384`, which already exist as enum values; `hash_provider` and `hkdf_provider` reused from the ring SHA-256 and SHA-384 suites; `aead_alg` ours) in a custom `CryptoProvider`.
+- The "AEAD" is a `Tls13AeadAlgorithm` whose `RecordEncrypter` writes `TLSInnerPlaintext || HMAC(key, nonce || additional_data || TLSInnerPlaintext)` and whose `RecordDecrypter` checks the MAC in constant time; `key_len` and `iv_len` are 32 or 48. The trait allows this because `iv_len()` is overridable and the nonce is built from the IV by rustls.
+- **The one catch:** rustls caps the IV at 16 bytes (`Iv::MAX_LEN`) and the AEAD key at 32 (`AeadKey::MAX_LEN`), and derives `Default` on `Iv`, which does not compile for a 48-byte array. RFC 9150 needs 32- and 48-byte IVs and a 48-byte key for SHA-384. The patch is two constants and a hand-written `Default`: 9 lines added, 3 removed in `rustls/src/crypto/cipher/mod.rs`. So "without forking" is one tiny vendored patch (`[patch.crates-io]`), or an upstream change that would need Bruce's authorisation to propose.
+- **Measured interop (loopback, mutual X.509, ECDSA P-256 certificates, TLS 1.3 only):** rustls server with an OpenSSL 3.5.9 `s_client` (`TLS_SHA256_SHA256`); rustls client with an OpenSSL 3.5.9 `s_server` for both `TLS_SHA256_SHA256` and `TLS_SHA384_SHA384`, both verifying the other's certificate; rustls to rustls through a byte-copying proxy, where the request line and the response text appear in clear in the captured stream. Not done: fuzzing, known-answer vectors (I know of none for RFC 9150), CRL and callsign checks, key update, close_notify handling, `ring` on MIPS.
+- **Stale CRL and clock come nearly free.** rustls's webpki verifier defaults to `ExpirationPolicy::Ignore` for CRLs (an expired CRL is still used), has `allow_unknown_revocation_status()` for "no CRL held", and builders take a `TimeProvider`, which is where the clock-floor rule of section 5 goes. Resumption is `Resumption::disabled()` on the client and no ticketer on the server.
+
+**One Rust implementation for everything.** A crate `ham_tls` (in `hams_net_core` or beside it): the two suites, the pinned-root verifier (CRL under the stale rule, name and callsign binding, deprecation list), the policy (TLS 1.3 only, those suites only, no resumption, connection caps), the `ham-prefixes` verifier and the address check. It serves four consumers:
+1. the **browser patches**, for `ham://` connections only, beside the normal stack (below);
+2. the **relay**, which already uses rustls (ring), so no OpenSSL and no second process for TLS;
+3. the **server front** (`ham_proxy` today uses the `openssl` crate; it would move to this crate);
+4. **hams-node on AREDN**: Rust cross-compiles for OpenWrt (the `hams_net_core` story builds musl targets including mipsel). This removes the OpenSSL 3.4 requirement, so the 24.10 and older images are no longer excluded for that reason (open decision 6 falls away if this is chosen). Open check: `ring` may not support MIPS (I did not find MIPS in its README and did not build for it); the fallback is a pure-Rust provider (RustCrypto crates), which the same `Tls13AeadAlgorithm` plugs into. The spike's stripped x86_64 release binary with both client and server and the ring provider is 2.2 MB; I did not measure it on OpenWrt or compare it with the 1.8 to 2.6 MB compressed OpenSSL package.
+
+**Plugging it into each browser (for `ham://` only, no NSS, no BoringSSL).**
+- **Firefox:** a "ham" socket provider beside NSS, modelled on the SOCKS provider (`nsISocketProvider` plus an NSPR IO layer) whose layer calls the Rust connection (rustls is sans-I/O: bytes in and out), plus its own `nsITransportSecurityInfo` implementation so the page-info panel can show both certificates, the suite and the callsigns (today that object comes from NSS). New `rustls` and crypto crates enter `Cargo.lock` and Mozilla's vendoring, and every such crate is ours to audit in the fork.
+- **Chromium:** a `HamSSLClientSocket` (C++, implementing `SSLClientSocket` over the underlying `StreamSocket`) that shuttles bytes to the Rust connection through `cxx`, filling `SSLInfo` (certificate chain, cipher, connection status); the Rust crates come in through `gnrt` (`ring` has C and assembly build steps; the pure-Rust provider avoids them). Server side, Chromium's own `//net` HTTP code is unchanged beyond the scheme registration.
+- **Why this is better than patching NSS and BoringSSL:** (a) the integrity-only suites can never be negotiated on an `https://` connection, because the HTTPS stack does not contain them (RFC 9150's "MUST NOT be enabled by default" holds by construction, instead of by a flag in a shared library); (b) no edits to the record layer, key schedule or cipher tables of NSS or BoringSSL, which every HTTPS connection depends on; (c) the verifier, policy and prefix code are written once; (d) a bug in the ham code cannot weaken ordinary HTTPS.
+
+**Re-estimate on this basis (changed lines without tests; low confidence, the browser glue is the unknown).**
+| Part | Firefox, C++ with NSS | Chromium, C++ with BoringSSL | Rust path |
+|---|---|---|---|
+| RFC 9150 suites | 400 to 700 | 400 to 700 | about 70 (measured) plus the 12-line rustls patch, once |
+| Verifier (pinned roots, CRL, names, deprecation list) | 400 to 800 | 400 to 800 | 200 to 400 in the shared crate, once |
+| Policy, caps, prefix list, address check (section 3.9 core) | in C++ per browser | in C++ per browser | 300 to 600 in the shared crate, once |
+| Browser glue (socket provider or `SSLClientSocket`, security info, cxx or XPCOM bridge) | n/a | n/a | Firefox 700 to 1,300; Chromium 800 to 1,500 |
+| Shared Rust crate total, once | | | about 600 to 1,100 plus tests |
+
+For each browser the TLS-specific code outside the shared crate is about the same size as the NSS or BoringSSL patch (glue instead of library edits), so the saving is not in either browser's line count. It is in the shared code: the suites, the verifier and the policy are written once for four consumers (about 1,000 to 2,000 fewer lines than writing them in NSS, BoringSSL and an OpenSSL server front separately), they are tested once, and the OpenSSL 3.4 dependency on nodes, relays and servers goes away. The browser totals of section 3.7 drop by the two rows replaced here and gain the glue row: roughly 2,600 to 5,400 lines for Firefox and 2,800 to 5,800 for Chromium, plus the shared crate, against 3,000 to 6,000 and 3,100 to 6,300 before.
+
+**Costs and risks.** A vendored two-constant patch to rustls (or an upstream change); rustls `main` is a 0.24 development branch whose API moves, so the version is pinned; the record-MAC code is ours (about 70 lines, security-relevant, interop-tested but not fuzzed or audited); Firefox and Chromium both gain a new TLS stack to maintain in the fork (crates, audits, builds); `ring` on MIPS is unchecked; and the Firefox socket-provider glue and the Chromium `SSLClientSocket` wrapper are the least certain parts of the estimate (a spike per browser is to-do 9).
+
+## 8. HAM- RFC register
 
 | Id (provisional) | Title | Status | Scope |
 |---|---|---|---|
@@ -165,9 +245,9 @@ A `ham://` site is served by RFC 9150 TLS terminated by a separate supervised pr
 
 IANA registration of a URI scheme (provisional or permanent, RFC 7595) is a filing in the outside world and is Bruce's decision; nothing is filed. The earlier idea of "Ham-clean cookies" as its own RFC is folded into HAM-1 (section 3.5); the per-request-signed variant is dropped.
 
-## 8. Review
+## 9. Review
 
-A separate agent reviewed an earlier draft and then this design (two reviews, 2026-12-04). The second review's findings are folded in: the secure-context flag letting https pages load `ham://` (section 3.3), cookies not isolated by scheme (3.5), "passwords never cross RF" on port 80 (2), cross-scheme CSRF (3.5), https subresources crossing RF (3.5), gateway and vouching leftovers (removed), the older `/.ham/login` and MAC sessions (existing-code gap 5), the RFC 9421 covered set (2), the browser's offline verification and name binding (5), station-ID gaps (3.6), stock-path reachability (2), the narrowed gap 2, and the estimate scope (3.7, now stated as floors). The reviewer verified the RFC 9150 and RFC 8705 claims, the OpenSSL commit numbers, the OpenWrt versions, the Firefox trust flag and identity-box claims, and the `ham_proxy` behaviours. The Chromium additions and the final text were not reviewed again. Nothing in this note was run.
+A separate agent reviewed an earlier draft and then this design (two reviews, 2026-12-04). The second review's findings are folded in: the secure-context flag letting https pages load `ham://` (section 3.3), cookies not isolated by scheme (3.5), "passwords never cross RF" on port 80 (2), cross-scheme CSRF (3.5), https subresources crossing RF (3.5), gateway and vouching leftovers (removed), the older `/.ham/login` and MAC sessions (existing-code gap 5), the RFC 9421 covered set (2), the browser's offline verification and name binding (5), station-ID gaps (3.6), stock-path reachability (2), the narrowed gap 2, and the estimate scope (3.7, now stated as floors). The reviewer verified the RFC 9150 and RFC 8705 claims, the OpenSSL commit numbers, the OpenWrt versions, the Firefox trust flag and identity-box claims, and the `ham_proxy` behaviours. The Chromium additions, the Rust section (7), the switch (3.8), the destination check (3.9) and the final text were not reviewed again. Nothing in this note was run.
 
 ## Decided by Bruce (2026-12-04)
 
@@ -176,7 +256,7 @@ A separate agent reviewed an earlier draft and then this design (two reviews, 20
 3. The modified browser is a patch to Firefox and to Chromium, each on desktop and Android; iOS is out.
 4. Servers use RFC 9150 TLS through the separate supervised process or `ham_proxy`, plus plain HTTP.
 5. TLS 1.2 `NULL-SHA256` is dropped.
-6. The scheme gets a HAM- RFC (section 7).
+6. The scheme gets a HAM- RFC (section 8).
 
 ## Still open for Bruce
 
@@ -190,6 +270,9 @@ A separate agent reviewed an earlier draft and then this design (two reviews, 20
 8. IANA registration of `ham` (provisional, RFC 7595), and contacting the BoringSSL maintainers: both are communications outside the project and need his authorisation.
 9. How far the browser goes to keep encrypted traffic off RF from `ham://` pages' https subresources: refuse https to on-net hosts (proposed), or refuse all https subresources from `ham://` pages.
 
+10. The prefix list (section 3.9): which blocks (the /40 only; with or without the Internet-routable /48 gateways; 44Net later by a list update); the signed-list method (recommended) or RFC 3779.
+11. Rust (section 7): build the shared `ham_tls` crate and use it in the browsers, relay, server front and nodes (recommended: one implementation, no OpenSSL 3.4 dependency), or keep the C++ patches to NSS and BoringSSL with an OpenSSL server side. Includes carrying the two-constant rustls patch, and contacting rustls upstream (outside the project, needs your authorisation).
+
 ## Implementation to-dos (to be written once this note is accepted; each its own PR)
 
 1. Stale-CRL rule in all three verifiers (`member_local.rs`, `hams-node-mtls` and its verify script, the CRL fetch) and the CRL fetch from `www.ham` with a monotonic replace rule; tests for each case in section 5.
@@ -198,15 +281,20 @@ A separate agent reviewed an earlier draft and then this design (two reviews, 20
 4. Certificate-bound sessions and the application-token rule: server-side binding table; `Origin` checks; tests for a stolen cookie, a different certificate, expiry, revocation, a token replayed on the internet side.
 5. Plain-HTTP front on port 80: the page for identity actions; no forms, no `Set-Cookie`, credentials ignored; `X-Ham-Station`; optional RFC 9421 response signing (covered set in section 2) with the certificate at `/.well-known/ham-cert.pem` and a verifier in the relay and the ssh tools; `.ham` resolution on the node and a test with stock Firefox and Chrome.
 6. Relay: build and supervise the separate TLS process for the sites the relay hosts.
-7. HAM-1, "The `ham://` URI scheme": write it (section 7 outline, plus the requirements named in sections 3.5 and 3.6).
+7. HAM-1, "The `ham://` URI scheme": write it (section 8 outline, plus the requirements named in sections 3.5 and 3.6).
 8. TLS-library spikes with measured sizes and a test against `ham_proxy`: NSS suites per socket; BoringSSL suites with the HMAC-only `EVP_AEAD` and the nonce-length change.
 9. Firefox fork, in order: Necko scheme and connection (with the `https` checks reviewed), cookie partition, certificate verifier, mixed-content and cross-scheme rules, bolt and panel, station-ID caps; then Android; packaging, signing, update channel.
 10. Chromium patch set (quilt series, ungoogled-chromium layout), in order: BoringSSL patch, `//url` and `//net` scheme and request path, cookie partition, certificate verification, `SecurityLevel` and omnibox and page-info (desktop), then the Android UI; per-release rebase and build runbook.
 11. A wolfSSL port of the proxy for low-flash nodes, only if a target needs it.
+13. The `ham://` switch (section 3.8): preference, flag, policy, Android toggle, the explainer page, first-enable text; tests that nothing leaves the machine when off.
+14. The destination check and the signed `ham-prefixes` list (section 3.9): list format and signer, publication on `www.ham` and the #1618 channel, browser verifier, scheduler and shipped copy, address check at connect and on redirects, tests for private addresses, rebinding, mapped addresses and rollback.
+15. Shared Rust crate `ham_tls` (section 7): the vendored rustls patch, suites, verifier, policy; fuzz and cross-test against OpenSSL; MIPS check; then migrate `ham_proxy` and the relay to it; per-browser spikes (Firefox socket provider, Chromium `SSLClientSocket` over cxx).
 12. Correct the browser sketch in the ssh note (PR #1617): a plain-HTTP page using WebCrypto cannot work (WebCrypto needs a secure context, MDN `Crypto.subtle`), and the browser path is `ham://` as above; also its stale-CRL wording if it relied on `member_local.rs`.
 
 ## Sources
 
+- rustls (https://github.com/rustls/rustls, `main` 0.24.0-dev.3 read 2026-12-04): `rustls/src/crypto/cipher/mod.rs` (`Tls13AeadAlgorithm`, `Iv`, `AeadKey`), `rustls/src/tls13/mod.rs`, `rustls/src/webpki/{server,client}_verifier.rs`, `rustls-ring/src/tls13.rs`
+- Chromium Rust: `docs/rust/README.md`, `docs/rust/cxx.md`, `third_party/rust` listing; Firefox Rust: `servo/components/style`, `gfx/wr`, `netwerk/socket/neqo_glue`, `Cargo.lock`, `netwerk/socket/nsSOCKSIOLayer.cpp`
 - RFC 9150, TLS 1.3 Authentication and Integrity-Only Cipher Suites: https://www.rfc-editor.org/rfc/rfc9150
 - RFC 9421, HTTP Message Signatures; RFC 9530, Digest Fields; RFC 8705, OAuth 2.0 Mutual-TLS Certificate-Bound Access Tokens (the thumbprint idea): https://www.rfc-editor.org/rfc/rfc9421, https://www.rfc-editor.org/rfc/rfc9530, https://www.rfc-editor.org/rfc/rfc8705
 - OpenSSL: `doc/man1/openssl-ciphers.pod.in`, `INSTALL.md`, `ssl/s3_lib.c`, `CHANGES.md`, commit b6a5e801679663c13875cf6e18f475f8700d72a9 (https://github.com/openssl/openssl)
