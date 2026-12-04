@@ -1,0 +1,104 @@
+"""check_explain_freshness: stale/missing anchors, watched files, unbound citations and --for-files, on throwaway git repos."""
+import os
+import subprocess
+import tempfile
+import unittest
+
+import check_explain_freshness as cef
+
+A = "[@" + "ANCHOR: "  # keeps the temp files' anchors out of this file's own anchor scan
+CODE = "# " + A + "mod:guard]\ndef guard(user):\n    # comment\n    return user.is_adult\n"
+
+
+def git(root, *args):
+    return subprocess.run(["git", "-C", root, "-c", "user.name=t", "-c", "user.email=t@t", *args], check=True, capture_output=True, text=True).stdout.strip()
+
+
+class ExplainFreshnessTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = os.path.join(self.tmp.name, "hams_com")
+        os.makedirs(os.path.join(self.root, "docs", "explain"))
+        os.makedirs(os.path.join(self.root, "mod", "security"))
+        git(self.root, "init", "-q")
+        self.write("mod/code.py", CODE)
+        self.write("mod/security/rules.csv", "a,b\n")
+        self.sha = self.commit("first")
+        doc = f"# Doc\nRead against: {self.sha}\nWatches: mod/security/*\n\n## One\nThe guard {A}mod:guard]#age holds. See mod/code.py:4 too.\n\n## Gap table\n| G1 | {A}mod:guard] | open |\n"
+        self.write("docs/explain/doc.md", doc)
+        self.write("docs/explain/old.md", "# Old\nSee mod/code.py:2\n")
+        self.commit("doc")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def write(self, rel, text):
+        with open(os.path.join(self.root, rel), "w", encoding="utf-8") as handle:
+            handle.write(text)
+
+    def commit(self, message):
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-q", "-m", message)
+        return git(self.root, "rev-parse", "HEAD")
+
+    # Tests [@ANCHOR: check_explain_freshness:parse_doc]
+    def test_sections_inherit_sha_and_watches_and_count_unbound(self):
+        sections = {s["heading"]: s for s in cef.parse_doc(open(os.path.join(self.root, "docs/explain/doc.md")).read())}
+        self.assertEqual(sections["One"]["sha"], self.sha)
+        self.assertEqual(sections["One"]["watches"], ["mod/security/*"])
+        self.assertEqual(sections["One"]["anchors"], {"mod:guard": [6]})
+        self.assertEqual(sections["One"]["unbound"], [6])
+        text = f"## A\nRead against: {self.sha}\n### B\nRead against: abcdef1\n## C\n"
+        by = {s["heading"]: s["sha"] for s in cef.parse_doc(text)}
+        self.assertEqual(by, {"(header)": None, "A": self.sha, "B": "abcdef1", "C": None})
+
+    # Tests [@ANCHOR: check_explain_freshness:check_docs]
+    def test_clean_then_comment_only_change_is_still_clean(self):
+        self.assertEqual(cef.check_docs(self.root)[0], [])
+        self.write("mod/code.py", CODE.replace("# comment", "# a longer comment"))
+        self.commit("comment")
+        problems, skipped, unbound = cef.check_docs(self.root)
+        self.assertEqual((problems, skipped, unbound), ([], ["old.md"], 1))
+
+    # Tests [@ANCHOR: check_explain_freshness:check_docs]
+    def test_code_change_is_stale_and_watched_file_is_listed(self):
+        self.write("mod/code.py", CODE.replace("is_adult", "is_minor"))
+        self.write("mod/security/rules.csv", "a,c\n")
+        self.commit("behaviour")
+        problems = cef.check_docs(self.root)[0]
+        self.assertTrue(any("mod:guard: stale" in p for p in problems), problems)
+        self.assertTrue(any("watched file changed" in p and "mod/security/rules.csv" in p for p in problems), problems)
+
+    # Tests [@ANCHOR: check_explain_freshness:check_docs]
+    def test_anchor_added_after_the_read_sha_and_a_vanished_anchor(self):
+        self.write("mod/other.py", "# " + A + "mod:late]\ndef late():\n    return 1\n")
+        self.commit("late")
+        doc = os.path.join(self.root, "docs/explain/doc.md")
+        text = open(doc).read() + f"\nAlso {A}mod:late] and {A}mod:vanished].\n"
+        self.write("docs/explain/doc.md", text)
+        self.commit("cite")
+        problems = cef.check_docs(self.root)[0]
+        self.assertTrue(any("mod:late: missing" in p for p in problems), problems)
+        self.assertTrue(any("mod:vanished: gone" in p for p in problems), problems)
+
+    # Tests [@ANCHOR: check_explain_freshness:for_files]
+    def test_for_files_names_the_section_and_its_state(self):
+        files = [os.path.join(self.root, "mod/code.py")]
+        lines = cef.for_files(self.root, files)
+        self.assertEqual(len(lines), 2)
+        self.assertTrue(any(l.startswith("doc.md lines 5-7 One: current") for l in lines), lines)
+        self.assertTrue(any("Gap table (gap table): current" in l for l in lines))
+        self.write("mod/code.py", CODE.replace("is_adult", "is_minor"))
+        self.assertTrue(all("STALE" in l for l in cef.for_files(self.root, files)))
+        self.assertEqual(cef.for_files(self.root, [os.path.join(self.root, "mod/security/rules.csv")]), [])
+
+    # Tests [@ANCHOR: check_explain_freshness:main]
+    def test_main_exit_codes(self):
+        self.assertEqual(cef.main([self.root]), 0)
+        self.write("mod/code.py", CODE.replace("is_adult", "is_minor"))
+        self.commit("behaviour")
+        self.assertEqual(cef.main([self.root]), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

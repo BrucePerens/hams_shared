@@ -1,0 +1,253 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+"""Advisory: which paragraphs of `docs/explain/*.md` may have gone false because the code they cite changed.
+
+An explain doc (or one heading of it) carries two lines:
+
+    Read against: <hams_com commit sha>     the commit at which a person last re-read it
+    Watches: <glob>, <glob>                  repo-relative paths an anchor cannot bind (models/, security/, nginx/, *.service, ...)
+
+and cites code as `[@ANCHOR: module:name]` (the module prefix is required; `#field` may follow). Per cited anchor the tool hashes the
+anchored item at the read sha and at HEAD with check_claims_freshness' own hashing (comments and formatting do not count) and reports
+a differing hash, an anchor that does not exist at the read sha, files matching `Watches:` changed since the read sha (path level, no
+hashing) and `file:line` citations (unbound: nothing can notice they moved). A doc with no `Read against:` anywhere is not converted
+yet and is skipped. The sha is a hams_com commit; in hams_open and hams_shared the commit current at that commit's time is used.
+
+`--for-files FILE...` prints, for each explain section citing an anchor defined in those files, its doc, heading, line range and
+whether it is current or stale (agents read these sections before changing the code).
+
+Advisory (lint_advisory.ADVISORY_STEPS): exit 1 lists problems, never blocks a merge.
+"""
+
+import argparse
+import fnmatch
+import glob
+import os
+import re
+import sys
+
+import check_claims_freshness as ccf
+import verify_anchors as va
+
+READ_RE = re.compile(r"^\s*Read against:\s*`?([0-9a-fA-F]{7,40})`?")
+WATCH_RE = re.compile(r"^\s*Watches:\s*(.+)$")
+HEADING_RE = re.compile(r"^(#{2,6})\s+(.*)$")
+FILE_LINE_RE = re.compile(r"(?<![\w/.-])[\w./-]*[\w-]\.(?:py|rs|js|xml|csv|conf|toml|service|sh|json|html|yml|yaml|sql|md):\d+")
+
+
+# [@ANCHOR: check_explain_freshness:parse_doc]
+def parse_doc(text):
+    """Sections of one explain doc: [{heading, start, end, sha, watches, anchors: {name: [line]}, unbound: [line]}]. Line numbers
+    are 1-based. The first section is the doc header (before any heading). `sha` and `watches` come from the deepest enclosing
+    heading (the section itself, its parents, then the header) that carries a `Read against:` / `Watches:` line; None / [] if none."""
+    lines = text.splitlines()
+    sections = []
+    chain = []  # [(level, own-dict)] of the headings enclosing the current line
+
+    def open_section(level, heading, line_no):
+        if sections:
+            sections[-1]["end"] = line_no - 1
+        while chain and chain[-1][0] >= level:
+            chain.pop()
+        chain.append((level, {}))
+        sections.append({"heading": heading, "start": line_no, "end": len(lines), "anchors": {}, "unbound": [],
+                         "_chain": [own for _level, own in chain]})
+
+    open_section(1, "(header)", 1)
+    for number, line in enumerate(lines, 1):
+        heading = HEADING_RE.match(line)
+        if heading:
+            open_section(len(heading.group(1)), heading.group(2).strip(), number)
+        section, own = sections[-1], chain[-1][1]
+        found = READ_RE.match(line)
+        if found:
+            own["sha"] = found.group(1)
+        found = WATCH_RE.match(line)
+        if found:
+            own["watches"] = [g for g in re.split(r"[\s,]+", found.group(1).replace("`", "")) if g]
+        for m in va.ANCHOR_PATTERN.finditer(line):
+            section["anchors"].setdefault(va._clean(m.group(1)), []).append(number)
+        section["unbound"] += [number] * len(FILE_LINE_RE.findall(va.ANCHOR_PATTERN.sub("", line)))
+    for section in sections:
+        owns = section.pop("_chain")[::-1]
+        section["sha"] = next((o["sha"] for o in owns if "sha" in o), None)
+        section["watches"] = next((o["watches"] for o in owns if "watches" in o), [])
+    return sections
+
+
+def _rev_in(root, sha, when):
+    """`sha` itself if `root` has that commit, else the newest commit of `root` not after unix time `when` (None if none)."""
+    if ccf._git_out(root, "cat-file", "-e", sha + "^{commit}") is not None:
+        return sha
+    out = ccf._git_out(root, "rev-list", "-1", f"--before={when + 1}", "HEAD")
+    return out.strip() or None if out is not None else None
+
+
+def _commit_time(roots, sha):
+    for root in roots:
+        out = ccf._git_out(root, "log", "-1", "--format=%ct", sha)
+        if out and out.strip().isdigit():
+            return int(out)
+    return None
+
+
+def _hash_at(root, rev, rel, name, memo):
+    """v2 hash of anchor `name` in `rel` at `rev`; None when the file or the anchor is not there."""
+    key = (root, rev, rel)
+    if key not in memo:
+        memo[key] = ccf._git_out(root, "show", f"{rev}:{rel}")
+    text = memo[key]
+    found = ccf.anchor_hashes_from_text(text, rel, {name}).get(name) if text is not None else None
+    return found.v2 if found else None
+
+
+def _roots(com_root):
+    """The checkouts anchors may live in: this one, the sibling hams_open and its hams_shared submodule."""
+    sibling = os.path.join(os.path.dirname(os.path.abspath(com_root)), "hams_open")
+    candidates = [os.path.abspath(com_root), sibling, os.path.join(sibling, "hams_shared")]
+    return [r for r in candidates if os.path.exists(os.path.join(r, ".git")) or os.path.isdir(os.path.join(r, ".git"))]
+
+
+def _anchor_state(name, sha, when, index, memo):
+    """"current" | "stale" | "missing" for one anchor: its hash at the read sha against the hash now. `missing` = not defined at the
+    read sha (new, renamed or moved since) or not defined now; unknown to `index` is "gone"."""
+    info = index.get(name)
+    if info is None:
+        return "gone"
+    rev = _rev_in(info.root, sha, when)
+    rel = os.path.relpath(info.path, info.root)
+    old = _hash_at(info.root, rev, rel, name, memo) if rev else None
+    if old is None:
+        return "missing"
+    return "current" if old == info.hashes.v2 else "stale"
+
+
+def _watched_changes(roots, sha, when, globs):
+    changed = []
+    for root in roots:
+        rev = _rev_in(root, sha, when)
+        out = ccf._git_out(root, "diff", "--name-only", rev, "HEAD") if rev else None
+        prefix = "hams_open/hams_shared/" if root.endswith("hams_shared") else "hams_open/" if root.endswith("hams_open") else ""
+        for rel in (out or "").splitlines():
+            if any(fnmatch.fnmatch(rel, g) or fnmatch.fnmatch(prefix + rel, g) for g in globs):
+                changed.append(prefix + rel)
+    return changed
+
+
+# [@ANCHOR: check_explain_freshness:check_docs]
+def check_docs(com_root):
+    """(problem lines, skipped doc names, unbound count) for every `docs/explain/*.md` of `com_root`. A problem is a stale or
+    missing anchor, a changed watched file, or a section citing anchors with no `Read against:`."""
+    roots = _roots(com_root)
+    docs = sorted(glob.glob(os.path.join(com_root, "docs", "explain", "*.md")))
+    parsed = {}
+    for path in docs:
+        with open(path, encoding="utf-8") as handle:
+            sections = parse_doc(handle.read())
+        if any(s["sha"] for s in sections):
+            parsed[path] = sections
+    wanted = {name for sections in parsed.values() for s in sections for name in s["anchors"]}
+    index = {}
+    if wanted:
+        for root in roots:
+            index.update(ccf.build_anchor_index(root, wanted))
+    memo, problems, unbound = {}, [], 0
+    for path, sections in parsed.items():
+        doc = os.path.basename(path)
+        reported = set()
+        for s in sections:
+            unbound += len(s["unbound"])
+            where = f"{doc}:{s['start']} {s['heading']}"
+            if s["anchors"] and not s["sha"]:
+                problems.append(f"{where}: cites anchors but has no Read against")
+                continue
+            if not s["sha"]:
+                continue
+            when = _commit_time(roots, s["sha"])
+            if when is None:
+                problems.append(f"{where}: Read against {s['sha']} is not a commit of any checkout")
+                continue
+            for name, cite_lines in s["anchors"].items():
+                state = _anchor_state(name, s["sha"], when, index, memo)
+                if state != "current":
+                    problems.append(f"{doc}:{cite_lines[0]} {name}: {state} against {s['sha'][:10]} ({s['heading']})")
+            key = (s["sha"], tuple(s["watches"]))
+            if s["watches"] and key not in reported:
+                reported.add(key)
+                for rel in _watched_changes(roots, s["sha"], when, s["watches"]):
+                    problems.append(f"{doc}:{s['start']} watched file changed since {s['sha'][:10]}: {rel}")
+    skipped = [os.path.basename(p) for p in docs if p not in parsed]
+    return problems, skipped, unbound
+
+
+# [@ANCHOR: check_explain_freshness:for_files]
+def for_files(com_root, files):
+    """Lines naming each explain section that cites an anchor defined in `files`: doc, heading, line range, state, citing lines
+    (a citing line inside a heading that mentions "gap" is marked as a gap-table row). Hashes only those anchors."""
+    roots = _roots(com_root)
+    defined = {}  # anchor name -> (root, path)
+    for file in files:
+        path = os.path.abspath(file)
+        root = ccf._git_out(os.path.dirname(path), "rev-parse", "--show-toplevel")
+        text = ccf._read_text(path)
+        if not root or text is None:
+            continue
+        for m in va.ANCHOR_PATTERN.finditer(text):
+            defined[va._clean(m.group(1))] = (root.strip(), path)
+    out, memo = [], {}
+    for doc_path in sorted(glob.glob(os.path.join(com_root, "docs", "explain", "*.md"))):
+        with open(doc_path, encoding="utf-8") as handle:
+            sections = parse_doc(handle.read())
+        for s in sections:
+            hits = sorted(set(s["anchors"]) & set(defined))
+            if not hits:
+                continue
+            when = _commit_time(roots, s["sha"]) if s["sha"] else None
+            states = set()
+            for name in hits:
+                if when is None:
+                    states.add("no Read against")
+                    continue
+                root, path = defined[name]
+                info = ccf.AnchorInfo(root, path, ccf.anchor_hashes_from_text(ccf._read_text(path), path, {name}).get(name))
+                states.add(_anchor_state(name, s["sha"], when, {name: info} if info.hashes else {}, memo))
+            state = "current" if states == {"current"} else "STALE or unverified (" + ", ".join(sorted(states - {"current"})) + ")"
+            gap = " (gap table)" if "gap" in s["heading"].lower() else ""
+            cites = ", ".join(f"{n}@{s['anchors'][n][0]}" for n in hits)
+            out.append(f"{os.path.basename(doc_path)} lines {s['start']}-{s['end']} {s['heading']}{gap}: {state}; cites {cites}")
+    return out
+
+
+# [@ANCHOR: check_explain_freshness:main]
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("root", nargs="?", default=None, help="hams_com checkout (default: the current repo if it has docs/explain, else $HAMS_COM_TREE)")
+    parser.add_argument("--for-files", nargs="+", metavar="FILE", help="list the explain sections citing anchors defined in these files")
+    args = parser.parse_args(argv)
+    root = args.root
+    if root is None:
+        top = (ccf._git_out(".", "rev-parse", "--show-toplevel") or "").strip()
+        root = next((r for r in (top, os.environ.get("HAMS_COM_TREE", "")) if r and os.path.isdir(os.path.join(r, "docs", "explain"))), top or ".")
+    if args.for_files:
+        lines = for_files(root, args.for_files)
+        print("\n".join(lines) if lines else "no explain section cites an anchor defined in these files")
+        return 0
+    if not os.path.isdir(os.path.join(root, "docs", "explain")):
+        print("[+] no docs/explain in this checkout, nothing to check")
+        return 0
+    problems, skipped, unbound = check_docs(root)
+    if problems:
+        print(f"[!] {len(problems)} explain-doc finding(s): sections that may be out of date (advisory)")
+        for line in problems:
+            print("    - " + line)
+    else:
+        print("[+] explain docs: every converted section is current against its Read against sha")
+    if skipped:
+        print(f"[*] not converted yet (no Read against): {', '.join(skipped)}")
+    if unbound:
+        print(f"[*] {unbound} file:line citation(s) are unbound (nothing notices when they move)")
+    return 1 if problems else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

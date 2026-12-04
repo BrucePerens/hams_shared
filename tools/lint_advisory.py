@@ -9,6 +9,7 @@ syntax/type/test/security checks, flake8, mypy and fmt are NOT advisory. The rou
 # Verified by [@ANCHOR: test_advisory_failure_does_not_block_but_blocking_failure_does]
 ADVISORY_STEPS = frozenset({
     "check_claims_freshness",  # ADR 0091: stale or orphaned function claims, claim hash mismatch
+    "check_explain_freshness",  # docs/explain sections whose cited anchors or watched files changed since their Read against sha
     "check_anchor_docs_standard",  # ADR 0113: word minimums and wording/format of anchor documentation
 })
 
