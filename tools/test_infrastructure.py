@@ -6050,10 +6050,12 @@ class OdooUnitSecondTierTests(unittest.TestCase):
 
 
 class AdifPipelineAccountTests(unittest.TestCase):
-    """adif.ingress and adif.processor on one account, hamsd_adif (daemon OS isolation, family adif_pipeline): the three spool
-    directories were hams_com 770, shared with Odoo; they are now the account's, and Odoo reaches the upload spool through the group."""
+    """adif.ingress and adif.processor, each on its own account (daemon OS isolation): the two units hold different Odoo service logins and the
+    RPC guard binds one unix user to one login, so they cannot share an account. The three spool directories were hams_com 770, shared with
+    Odoo; they are now the accounts', and Odoo reaches the upload spool through the ingress group."""
 
     UNITS = ("adif.ingress.service", "adif.processor.service")
+    ACCOUNTS = {"adif.ingress.service": "hamsd_adif_ingress", "adif.processor.service": "hamsd_adif_processor"}
 
     def _values(self, unit, directive):
         return infra.systemd_unit_directive_values(infra.MANIFEST, unit, directive)
@@ -6061,16 +6063,17 @@ class AdifPipelineAccountTests(unittest.TestCase):
     def test_both_units_run_as_the_account_and_left_the_shared_odoo_list(self):
         for unit in self.UNITS:
             with self.subTest(unit=unit):
-                self.assertEqual((self._values(unit, "User"), self._values(unit, "Group")), (["hamsd_adif"], ["hamsd_adif"]))
-                self.assertEqual(infra.FAMILY_ACCOUNT_UNITS[unit]["user"], "hamsd_adif")
+                self.assertEqual((self._values(unit, "User"), self._values(unit, "Group")), ([self.ACCOUNTS[unit]], [self.ACCOUNTS[unit]]))
+                self.assertEqual(infra.FAMILY_ACCOUNT_UNITS[unit]["user"], self.ACCOUNTS[unit])
                 self.assertNotIn(unit, infra.SHARED_ODOO_ACCOUNT_UNITS)
 
     def test_the_spool_directories_belong_to_the_account_and_only_the_upload_spool_is_open_to_odoo(self):
         modes = {d["path"]: (d["owner"], d["provision_mode"]) for d in infra.MANIFEST["directories"]}
-        self.assertEqual(modes["/opt/hams/spool/adif_uploads"], ("hamsd_adif:hamsd_adif", "2770"))
-        self.assertEqual(modes["/opt/hams/spool/adif_queue"], ("hamsd_adif:hamsd_adif", "750"))
-        self.assertEqual(modes["/opt/hams/failed_input"], ("hamsd_adif:hamsd_adif", "750"))
-        self.assertEqual(modes["/opt/hams/etc/keys/adif"], ("odoo:hamsd_adif", "750"))
+        self.assertEqual(modes["/opt/hams/spool/adif_uploads"], ("hamsd_adif_ingress:hamsd_adif_ingress", "2770"))
+        self.assertEqual(modes["/opt/hams/spool/adif_queue"], ("hamsd_adif_processor:hamsd_adif_processor", "750"))
+        self.assertEqual(modes["/opt/hams/failed_input"], ("hamsd_adif_processor:hamsd_adif_processor", "750"))
+        self.assertEqual(modes["/opt/hams/etc/keys/adif_ingress"], ("odoo:hamsd_adif_ingress", "750"))
+        self.assertEqual(modes["/opt/hams/etc/keys/adif_processor"], ("odoo:hamsd_adif_processor", "750"))
 
     def test_the_writable_paths_are_the_spool_directories_and_nothing_wider(self):
         self.assertEqual(self._values("adif.ingress.service", "ReadWritePaths"), ["/opt/hams/spool/adif_uploads"])
@@ -6079,8 +6082,8 @@ class AdifPipelineAccountTests(unittest.TestCase):
 
     def test_each_unit_reads_its_own_key_from_the_family_directory_and_no_wide_environment_file(self):
         keys = {
-            "adif.ingress.service": "/opt/hams/etc/keys/adif/logbook_api_service_internal.key",
-            "adif.processor.service": "/opt/hams/etc/keys/adif/logbook_sync_service_internal.key",
+            "adif.ingress.service": "/opt/hams/etc/keys/adif_ingress/logbook_api_service_internal.key",
+            "adif.processor.service": "/opt/hams/etc/keys/adif_processor/logbook_sync_service_internal.key",
         }
         for unit, key in keys.items():
             with self.subTest(unit=unit):
@@ -6094,11 +6097,28 @@ class AdifPipelineAccountTests(unittest.TestCase):
     def test_both_units_hold_the_reporter_key_group_so_the_in_process_crash_report_works(self):
         """The in-process report reads keys/exception_report/exception_reporter.env (odoo:hamsd_exception_report 0640); the account is
         not in that group, so each unit names it for itself, and only the one group (a unit never gains a group by account membership)."""
-        account = [a for a in infra.MANIFEST["system_accounts"] if a["user"] == "hamsd_adif"][0]
-        self.assertNotIn("hamsd_exception_report", account.get("member_of", []))
         for unit in self.UNITS:
             with self.subTest(unit=unit):
+                account = [a for a in infra.MANIFEST["system_accounts"] if a["user"] == self.ACCOUNTS[unit]][0]
+                self.assertNotIn("hamsd_exception_report", account.get("member_of", []))
                 self.assertEqual(self._values(unit, "SupplementaryGroups"), ["hamsd_exception_report"])
+
+    def test_every_unix_user_maps_to_exactly_one_odoo_service_login(self):
+        """hams_rpc_guard `unix_peers` is `<unix user>=<service login>`: a unix user running two units with different ODOO_USER values cannot be
+        bound. This holds for every unit in the MANIFEST, not only the ADIF pair."""
+        import re
+        logins = {}
+        for entry in infra.MANIFEST["static_files"]:
+            content = entry.get("content") or ""
+            if not entry["path"].endswith(".service") or "ODOO_USER=" not in content:
+                continue
+            user = re.search(r"^User=(\S+)", content, re.M)
+            login = re.search(r'ODOO_USER=([^"\s]+)', content).group(1)
+            logins.setdefault(user.group(1) if user else "root", {}).setdefault(login, []).append(os.path.basename(entry["path"]))
+        for user, by_login in logins.items():
+            with self.subTest(user=user):
+                self.assertEqual(len(by_login), 1, f"{user} runs units with different Odoo logins: {by_login}")
+
 
 
 class TicketTriageAccountTests(unittest.TestCase):

@@ -1630,17 +1630,19 @@ FAMILY_ACCOUNT_UNITS = {
         "environment_files": frozenset({"common.env"}),
         "no_state": True,
     },
-    # The ADIF pipeline (plan section 13 family adif_pipeline): the two units share one account and its three spool directories.
+    # The ADIF pipeline (plan section 13): one account per unit, because each unit holds a different Odoo service login and the RPC
+    # guard binds one unix user to one login (hams_rpc_guard `unix_peers`). Ingress owns the upload spool, the processor the queue
+    # and failed-input directories.
     # `odoo_writes` names the directory Odoo itself writes (the logbook upload route spools into it and Odoo removes a finished
     # file): group-writable and setgid for the account's group, which odoo joins, instead of the 750 every other state directory has.
     "adif.ingress.service": {
-        "user": "hamsd_adif",
+        "user": "hamsd_adif_ingress",
         "environment_files": frozenset({"common.env", "rabbitmq.env"}),
         "odoo_writes": frozenset({"/opt/hams/spool/adif_uploads"}),
         "socket_groups": ["hamsd_exception_report"],
     },
     "adif.processor.service": {
-        "user": "hamsd_adif",
+        "user": "hamsd_adif_processor",
         "environment_files": frozenset({"common.env", "rabbitmq.env"}),        "socket_groups": ["hamsd_exception_report"],
     },
     "gdpr.csv.export.service": {
@@ -2382,13 +2384,23 @@ MANIFEST = {
             "environments": ["prod", "test"],
         },
         {
-            # daemons/adif_ingress and daemons/adif_processor (plan section 13, family adif_pipeline): the ADIF upload ingress and the
-            # queue worker, one account for the two because they share the three spool directories. Two keys in its family key
-            # directory (logbook_api_service_internal, logbook_sync_service_internal), handed over by odoo (chgrp, never chown).
-            # odoo is in the group so it can write the upload spool and remove a finished file (Odoo owns the queue rows). Not in
-            # hams_com, so it can read nothing else that group holds.
-            "user": "hamsd_adif",
-            "group": "hamsd_adif",
+            # daemons/adif_ingress (plan section 13): the ADIF upload ingress. Its own account, apart from the processor's, because it holds a
+            # different Odoo service login (logbook_api_service_internal) and the RPC guard binds one unix user to one login. odoo is in the
+            # group so it can write the upload spool and remove a finished file. Not in hams_com, so it can read nothing else that group holds.
+            "user": "hamsd_adif_ingress",
+            "group": "hamsd_adif_ingress",
+            "home": "/nonexistent",
+            "shell": "/usr/sbin/nologin",
+            "add_to_users": ["odoo"],
+            "member_of": ["hams_traverse"],
+            "not_member_of": ["hams_com"],
+            "environments": ["prod", "test"],
+        },
+        {
+            # daemons/adif_processor (plan section 13): the ADIF queue worker, holding logbook_sync_service_internal. odoo is in the group so
+            # it can read the queue and failed-input directories. Not in hams_com.
+            "user": "hamsd_adif_processor",
+            "group": "hamsd_adif_processor",
             "home": "/nonexistent",
             "shell": "/usr/sbin/nologin",
             "add_to_users": ["odoo"],
@@ -2898,9 +2910,17 @@ MANIFEST = {
             "environments": ["prod", "test"],
         },
         {
-            # Key directory of the adif family (hamsd_adif): the two logbook service keys; see the ncvec_sync entry above.
-            "path": "/opt/hams/etc/keys/adif",
-            "owner": "odoo:hamsd_adif",
+            # Key directory of hamsd_adif_ingress: the logbook API service key; see the ncvec_sync entry above.
+            "path": "/opt/hams/etc/keys/adif_ingress",
+            "owner": "odoo:hamsd_adif_ingress",
+            "provision_mode": "750",
+            "runtime_mount": "rw",
+            "environments": ["prod", "test"],
+        },
+        {
+            # Key directory of hamsd_adif_processor: the logbook sync service key; see the ncvec_sync entry above.
+            "path": "/opt/hams/etc/keys/adif_processor",
+            "owner": "odoo:hamsd_adif_processor",
             "provision_mode": "750",
             "runtime_mount": "rw",
             "environments": ["prod", "test"],
@@ -3283,18 +3303,18 @@ MANIFEST = {
             "environments": ["prod", "test"],
         },
         {
-            # hamsd_adif's (Odoo, in the group, may read).
+            # hamsd_adif_processor's (Odoo, in the group, may read).
             "path": "/opt/hams/spool/adif_queue",
-            "owner": "hamsd_adif:hamsd_adif",
+            "owner": "hamsd_adif_processor:hamsd_adif_processor",
             "provision_mode": "750",
             "recursive_owner": True,
             "runtime_mount": "rw",
             "environments": ["prod", "test"],
         },
         {
-            # hamsd_adif's (setgid and group-writable: Odoo (in the group) spools uploads here and removes finished files).
+            # hamsd_adif_ingress's (setgid and group-writable: Odoo (in the group) spools uploads here and removes finished files).
             "path": "/opt/hams/spool/adif_uploads",
-            "owner": "hamsd_adif:hamsd_adif",
+            "owner": "hamsd_adif_ingress:hamsd_adif_ingress",
             "provision_mode": "2770",
             "recursive_owner": True,
             "runtime_mount": "rw",
@@ -3488,9 +3508,9 @@ MANIFEST = {
             "environments": ["prod"],
         },
         {
-            # hamsd_adif's (Odoo, in the group, may read).
+            # hamsd_adif_processor's (Odoo, in the group, may read).
             "path": "/opt/hams/failed_input",
-            "owner": "hamsd_adif:hamsd_adif",
+            "owner": "hamsd_adif_processor:hamsd_adif_processor",
             "provision_mode": "750",
             "recursive_owner": True,
             "runtime_mount": "rw",
@@ -4503,8 +4523,8 @@ SystemCallArchitectures=native
 # failure, masking that failure's own error behind a second one.
 ReadWritePaths=/opt/hams/spool/adif_queue /opt/hams/failed_input
 Type=simple
-User=hamsd_adif
-Group=hamsd_adif
+User=hamsd_adif_processor
+Group=hamsd_adif_processor
 # The exception reporter's key (keys/exception_report, odoo:hamsd_exception_report 0640): without this group the daemon's in-process crash report cannot read it and is a no-op. The unit alone holds the group (never account membership).
 SupplementaryGroups=hamsd_exception_report
 WorkingDirectory=/opt/hams/daemons/adif_processor
@@ -4518,7 +4538,7 @@ EnvironmentFile=-/opt/hams/etc/rabbitmq.env
 # ham_logbook.user_logbook_sync_service specifically; every job failed with "You are not
 # allowed to modify 'ADIF Processing Queue' records" and stayed pending forever.
 Environment="ODOO_USER=logbook_sync_service_internal"
-Environment="ODOO_KEY_FILE=/opt/hams/etc/keys/adif/logbook_sync_service_internal.key"
+Environment="ODOO_KEY_FILE=/opt/hams/etc/keys/adif_processor/logbook_sync_service_internal.key"
 Environment="PYTHONPATH=/opt/hams/daemons"
 Environment="DAEMON_ARGS="
 
@@ -8827,8 +8847,8 @@ LockPersonality=true
 SystemCallArchitectures=native
 ReadWritePaths=/opt/hams/spool/adif_uploads
 Type=simple
-User=hamsd_adif
-Group=hamsd_adif
+User=hamsd_adif_ingress
+Group=hamsd_adif_ingress
 # The exception reporter's key (keys/exception_report, odoo:hamsd_exception_report 0640): without this group the daemon's in-process crash report cannot read it and is a no-op. The unit alone holds the group (never account membership).
 SupplementaryGroups=hamsd_exception_report
 WorkingDirectory=/opt/hams/daemons/adif_ingress
@@ -8836,7 +8856,7 @@ WorkingDirectory=/opt/hams/daemons/adif_ingress
 EnvironmentFile=-/opt/hams/etc/common.env
 EnvironmentFile=-/opt/hams/etc/rabbitmq.env
 Environment="ODOO_USER=logbook_api_service_internal"
-Environment="ODOO_KEY_FILE=/opt/hams/etc/keys/adif/logbook_api_service_internal.key"
+Environment="ODOO_KEY_FILE=/opt/hams/etc/keys/adif_ingress/logbook_api_service_internal.key"
 Environment="PYTHONPATH=/opt/hams/daemons"
 Environment="DAEMON_ARGS="
 
