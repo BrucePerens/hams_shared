@@ -289,6 +289,7 @@ A separate agent reviewed an earlier draft and then this design (two reviews, 20
 7. The first `ham-prefixes` list allows the whole /40, including the Internet-routable gateway /48s. AREDN mesh `10.x` and 44Net stay out for now (44Net can be added later by a list update).
 8. The shared Rust crate `ham_tls` on rustls is the chosen path for the browsers, the relay, the server front and the nodes. The C++ patches to NSS and BoringSSL are dropped, so the OpenSSL 3.4 requirement and the BoringSSL contact are gone; the C++ estimates in section 3.7 are kept only for comparison.
 9. The rustls maintainers are not contacted for now. We carry the 9-line rustls patch ourselves (`[patch.crates-io]`).
+10. `ham://` accepts only callsign certificates. Clients present a licensed-member profile certificate (policy `.2.2`); servers and gateways present the operating station's callsign certificate. Listener certificates (policy `.2.3`) are refused before any traffic is exchanged, because a listener could originate requests over RF, and there is no internet-only overlay for listeners. The rule is also being added to the HAM RFCs by another agent (HAM-1 here carries it by reference; `ham_rfc` is not edited by this note).
 
 ## Still open for Bruce
 
