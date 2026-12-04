@@ -14479,7 +14479,13 @@ def _apply_postgresql_lockdown(conf_paths=None):
 # five minutes. Cost on B2 is small: at most 288 forced segments a day, and an almost empty segment
 # compresses to a few KB (pgBackRest gzips, then encrypts). PostgreSQL does not switch a segment that
 # saw no WAL activity, so an idle host pays nothing. A change takes effect on a reload; no restart.
-POSTGRESQL_ARCHIVE_SETTINGS = (("archive_timeout", "300"),)
+#
+# max_slot_wal_keep_size (2026-12-04, docs/explain/disaster-recovery.md gap G02): the dev-box replication
+# slot hams1_storage made hams1 keep every WAL file the receiver had not taken, without limit, so a dev box
+# that stays away would fill / and stop PostgreSQL. hams1 had 320 GB free and writes about 10.7 GB of WAL a
+# day, so 100GB is about nine days. Past the cap the server drops the slot, the dev-box WAL chain breaks and
+# a fresh base backup is needed (docs/runbooks/03_disaster_recovery.md). Also sighup: a reload is enough.
+POSTGRESQL_ARCHIVE_SETTINGS = (("archive_timeout", "300"), ("max_slot_wal_keep_size", "100GB"))
 
 
 # [@ANCHOR: infrastructure:_apply_postgresql_archive_timeout]
