@@ -56,6 +56,12 @@ Bruce's rules: no extra certificates to manage, no hams.com endpoint and no cent
 
 **russh, asyncssh, paramiko.** None implements RFC 6187; not candidates for either end.
 
+### Option: convert X.509 to SSH format at load time
+
+Idea: patch the code that loads a certificate so it turns the X.509 file into an OpenSSH certificate in memory. It cannot work alone: the CA's signature covers the DER `TBSCertificate`, and an OpenSSH certificate blob has a different signed structure (and a different CA key format), so a converted certificate carries no signature the verifier can check. Whatever is converted, the verifier still has to receive the original DER, check the CA signature over it and walk the chain. The "hack" is therefore two patches: the presenter loads and sends the X.509 chain, and the verifier replaces its certificate check with an X.509 chain check. That is exactly RFC 6187, so the recommendation is to put the X.509 on the wire in RFC 6187 format (`x509v3-ecdsa-sha2-nistp256/384`, key blob = the chain) and not a private wrapper: PKIX-SSH then interoperates with our patched ends for free and nobody has to maintain a private format.
+
+Estimated size (my estimate, unmeasured): OpenSSH, about 400 to 800 lines of C: a new key type in `sshkey.c` (blob encode and decode, sign and verify using the existing OpenSSL ECDSA path), load of a PEM chain in `authfile.c`, a chain check (OpenSSL `X509_verify_cert` with the local roots, CRL and purpose) in `auth2-pubkey.c` and `sshconnect2.c`, callsign-to-account mapping. This is what PKIX-SSH already is, so start from it rather than re-doing it. Dropbear, about 1500 to 3000 lines: it has no OpenSSL; libtomcrypt has ASN.1 DER decoding but no X.509 validator, so chain building, validity, name and purpose checks, and CRL parsing are written by hand, in `signkey.c`, `svr-authpubkey.c`, `cli-authpubkey.c` and the KEX reply code, plus the `none` cipher. Hence the earlier recommendation: PKIX-SSH on nodes.
+
 ### Revocation, offline: cached CRL
 
 Each end keeps the identity CRL (members) and the relay CRL (nodes), signed by the operating CAs, refreshed when online (the node already receives the signed deprecation list; the CRL can ride the same refresh; a client refreshes when the member opens hams.com). Verification uses the cached CRL; a certificate whose serial is listed is refused.
