@@ -4146,7 +4146,15 @@ class PostgresqlArchiveTimeoutTests(unittest.TestCase):
 
     def test_setting_is_five_minutes(self):
         # Tests [@ANCHOR: infrastructure:_apply_postgresql_archive_timeout]
-        self.assertEqual(dict(infra.POSTGRESQL_ARCHIVE_SETTINGS), {"archive_timeout": "300"})
+        self.assertEqual(dict(infra.POSTGRESQL_ARCHIVE_SETTINGS)["archive_timeout"], "300")
+
+    def test_slot_wal_keep_is_capped_at_100gb(self):
+        # Tests [@ANCHOR: infrastructure:_apply_postgresql_archive_timeout]
+        self.assertEqual(dict(infra.POSTGRESQL_ARCHIVE_SETTINGS)["max_slot_wal_keep_size"], "100GB")
+        path = self._conf("archive_mode = on\n")
+        self.assertTrue(infra._apply_postgresql_archive_timeout([path]))
+        with open(path) as f:
+            self.assertEqual(f.read().count("max_slot_wal_keep_size = 100GB\n"), 1)
 
     def test_sets_it_on_an_archiving_cluster_and_asks_only_for_a_reload(self):
         path = self._conf("archive_mode = on\narchive_command = 'pgbackrest --stanza=x archive-push %p'\n")
