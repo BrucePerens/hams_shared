@@ -15,15 +15,27 @@ Ships first: the CRL channel on the general mechanism, plus fixing the CRL's gro
 
 The identity and relay CRLs list every revocation ever recorded (`daemons/relay_ca/main.py` `_publish_crl`). RFC 5280 section 5.2.5 describes a complete CRL as listing all revoked *unexpired* certificates in its scope, so dropping expired entries is the standard behaviour. Rule: `_publish_crl` omits a revoked certificate whose `notAfter` is more than 30 days in the past. The 30 days cover nodes with a slow clock; a node also rejects an expired certificate by date, so a pruned entry loses nothing. The `issued` table already stores validity; the revoked record needs `not_after` copied in (or joined). Hard work belongs to the existing G01 to-do (`night_shift_todo/high/identity-crl-never-pruned-and-one-mib-reply-cap-stops-revocations-b3d5f1a7.md`); this note only requires that its fix is the pruning above, so the size is bounded by *live* revoked certificates, not by history.
 
-Size (my estimate, unmeasured): a DER CRL entry for a 64-bit serial with a date and reason is about 40 bytes (the JSON the signer returns is about 73 per entry, measured in G01). 100 live entries is about 4 KB, 2,000 is about 80 KB. With pruning the CRL is small enough to send whole; **no delta CRL is built** (RFC 5280 5.2.4 delta CRLs need base-CRL tracking in every node and OpenSSL support is thin). Revisit only if a measured CRL exceeds about 100 KB.
+Size (my estimate, unmeasured): a DER CRL entry for a 64-bit serial with a date and reason is about 40 bytes (the JSON the signer returns is about 73 per entry, measured in G01). 100 live entries is about 4 KB, 2,000 is about 80 KB. Pruning bounds the full file; the delta below keeps the usual broadcast to a few hundred bytes anyway.
 
-### 1.2 "Unchanged since" check (a head)
+### 1.2 The delta protocol (Bruce's design)
 
-The signer re-signs the CRL daily (the CRL number rises by one each time), so the CRL bytes change daily even when no entry did. A node must not download 4+ KB a day for that. A **head** is a small signed record about an object:
+Three message kinds on the CRL channel; the CRL number N is the channel `seq`.
 
-`{channel, seq, object_sha256, object_len, issued_at, pub_call}` + signature, about 190 bytes.
+- **Head** (about 190 bytes, section 2.2): `{channel, seq, object_sha256, object_len, issued_at}` signed. Answers "unchanged since" with `GET /bcast/<channel>/head`, every day, from `www.ham`, never the internet.
+- **Delta N to N+1**, broadcast whenever the CA signs a new CRL (including the daily re-sign, which has no entry change: header and signature only, about 250 bytes): `{base_number N, new_number N+1, added: [(serial, revoked_at, reason)], removed: [serial], thisUpdate, nextUpdate, new_sha256, ca_signature}`.
+- **Full file**, the fallback if the delta system breaks: the whole DER CRL, broadcast **weekly** (staggered, one fixed hour) and always available on demand by `GET /bcast/<channel>/<seq>`. Cadence is decision D9.
 
-For the CRL channel, `seq` is the CRL number and `object_sha256` is over the DER CRL. A node asks `GET http://www.ham/bcast/<channel>/head` (every day, always from there, never the internet, so the path is exercised daily as Bruce wants). If `seq` is not above what it holds, it is done: about 190 bytes. Otherwise it fetches the object and verifies the CRL signature against the pinned operating CA (the head's signature is not what protects the node; the CRL is). The publisher (www.ham) pushes a new head only when the *set of entries* changes, plus once a week so the head carries a fresh `issued_at`; the daily re-sign is not pushed. Rule from Bruce, unchanged: no CRL, or a stale one, keeps the old CRL in use and locks out nothing that is not listed.
+**Subscriber algorithm.**
+1. The delta message is wrapped in the channel envelope (section 2.2), signed by the publisher key (the relay issuer key for `hams.com` channels). Check that signature first and drop a forgery before doing anything else: cheap checks before costly ones.
+2. If `base_number` is not exactly the number it holds, it has a gap: fetch the full file (or `GET /bcast/<channel>/delta/<N>`, a delta from its own N to current, composed by `www.ham` by diffing the stored CRLs; `www.ham` keeps the last 30). Deltas chain N to N+1 only; no skipping.
+3. Apply `added` and `removed` to its entries, rebuild the CRL (below), check `SHA-256(rebuilt) == new_sha256` and the CA signature on the rebuilt CRL against the pinned operating CA. Any mismatch: discard the work and fetch the full file, which is itself verified the same way (CA signature, number not lower than held).
+4. Only then replace the stored CRL, atomically.
+
+**Rebuilding byte-identical.** ECDSA signatures are not deterministic, so entries alone cannot reproduce the CA's file. The delta therefore carries the new header fields (number, thisUpdate, nextUpdate) and the CA's new signature, and the CA's output must be **canonical DER**, so the subscriber's reconstruction of the to-be-signed part is byte-identical: entries sorted by serial (unsigned, ascending), one fixed entry encoding (reason-code extension always present, times encoded by the RFC 5280 UTCTime/GeneralizedTime rule), CRL extensions in a fixed order (CRL number, authority key identifier), a fixed signature algorithm. The CA already signs through `lib.build_crl`; the change is to sort and fix the encoding there, with a test that rebuilding from `(entries, header)` and attaching the signature gives the same bytes. A node that cannot rebuild (a consumer only reading a file) never has to: the rebuilt full file is written to disk and OpenSSL or PKIX-SSH read it as an ordinary CRL.
+
+**Standard X.509 delta CRLs (RFC 5280 section 5.2.4: the critical DeltaCRLIndicator extension carrying BaseCRLNumber, with the full CRL naming it in FreshestCRL), as wire format or inspiration?** Inspiration only. Reasons: a standard delta is a second CA-signed object (one more HSM signature per change) listing changes since a base CRL, and the verifier must keep both the base and the delta and merge them at validation time (OpenSSL does this only when `X509_V_FLAG_USE_DELTAS` is set; I did not check PKIX-SSH); it has no way to express pruning (removal is for `removeFromCRL` after a hold, not for expiry); and our delta must be applied to produce one ordinary full file that every existing consumer reads unchanged. Our delta rides inside a channel envelope and is verified against the CA's signature on the *result*, which is the same trust anchor. If a relying party ever needs RFC 5280 deltas, the CA can publish them as a separate object later.
+
+**General pattern.** The same trio applies to any channel carrying a file: **delta** (`base_seq`, `new_seq`, `new_sha256`, a patch), **checksum** of the whole result, **full file** as periodic broadcast and on-demand fetch. The patch type is per content type: `crl-entries` as above; for a JSON list (operator list, manifest) `added` and `removed` keys; any other file ships the full file only. A delta whose `base_seq` does not match, or whose result checksum fails, is always replaced by the full file. Authenticity always comes from the signature on the envelope and, where the file carries one itself (CRL, manifest), from that; the checksum only detects a bad application of the patch.
 
 ## 2. The general mechanism ("channels")
 
@@ -49,7 +61,7 @@ Channel kind, a flag in the head: `latest_only` (a state: CRL, manifest, operato
 
 - A node (or a relay serving local apps) that wants a channel sends `SUB(channel_id, have_seq)` by UDP to its **upstream**: the next relay toward `www.ham`, else `www.ham` itself. Soft state: repeated every 10 minutes, dropped after 30.
 - A node with at least one downstream subscriber for a channel subscribes upstream itself; with none it sends nothing. A channel nobody subscribes to costs no airtime and no state. This is the control on "anyone may publish": traffic follows demand, with no gatekeeping.
-- When a new head arrives (from upstream, a push of about 200 bytes), a node verifies it, drops duplicates, forwards the head to its downstream subscribers, and each subscriber then fetches the object by HTTP (`GET /bcast/<channel>/<seq>`), which the node serves from cache and fetches upstream once. Each link carries the object once per downstream child, not once per subscriber on the far side. This **HTTP cache tree** is phase 1.
+- A delta that fits in one frame (1200 bytes, the usual case) is pushed whole and applied as in section 1.2; otherwise, and for any object, when a new head arrives (from upstream, a push of about 200 bytes), a node verifies it, drops duplicates, forwards the head to its downstream subscribers, and each subscriber then fetches the object by HTTP (`GET /bcast/<channel>/<seq>`), which the node serves from cache and fetches upstream once. Each link carries the object once per downstream child, not once per subscriber on the far side. This **HTTP cache tree** is phase 1.
 - Islands: a mesh cut off from `www.ham` cannot reach the rendezvous. Later step: `SUB` for a channel nobody upstream knows is forwarded to all neighbours with a hop limit of 8 and dedup by nonce; the first node holding the channel (or the publisher's own relay) answers. Not shipped first.
 - Discovery: `GET /bcast/` on www.ham lists the channels it holds. A publisher may be listed or unlisted; subscribing needs only the id. No further directory.
 
@@ -107,7 +119,7 @@ RF transmission needs a licensed station. A `key:` publisher has no callsign. Re
 
 ## 8. Decisions for Bruce
 
-- D1. Ship phase 1 only (head push, HTTP cache tree, daily head fetch) for the CRL; phase 2 (chunk push with NACK) later if measurement shows hub fan-out hurts. Recommended: yes.
+- D1. Ship phase 1 only (head and delta push, HTTP cache tree for full files, daily head fetch) for the CRL; phase 2 (chunk push with NACK) later if measurement shows hub fan-out hurts. Recommended: yes.
 - D2. Airtime caps (section 5): 6 messages/hour and 256 KiB/day per publisher callsign, 2 kbit/s average and 20 kbit/s burst per RF link, 64 KiB per message. These are the only restrictions on publishing; change or approve.
 - D3. Key-only (no callsign) publishers: internet-side only (recommended) or also on RF under the forwarder's call.
 - D4. www.ham retention: last message for `latest_only`, 1 MiB / 30 days per `log` channel; and a per-callsign storage cap (suggested 5 MiB).
@@ -115,10 +127,13 @@ RF transmission needs a licensed station. A `key:` publisher has no callsign. Re
 - D6. Channel namespace for callsign publishers is the certified callsign (not the raw key), so key rotation does not orphan subscribers (section 2.1).
 - D8. Generic overlay (GRE-in-UDP, VXLAN, Geneve): none now (recommended); if one is ever built, carry only signed traffic and skip a per-packet MAC, or add an HMAC (24 bytes per packet plus key distribution).
 - D7. CRL pruning grace: 30 days after `notAfter`.
+- D9. Full-file CRL broadcast cadence: weekly (recommended; on demand always by fetch). Daily is 4 KB per tree link per day at 100 live entries.
+- D10. Our own delta format rather than RFC 5280 delta CRLs (section 1.2). Recommended: ours.
 
 ## 9. Implementation to-dos (written to `night_shift_todo/` after the review)
 
 1. CRL pruning in `daemons/relay_ca` (belongs to the G01 to-do): drop entries 30 days past `notAfter`; test with a CRL that stays flat over expiry.
+1b. Canonical DER in `lib.build_crl` (sorted serials, fixed encoding) with the rebuild-is-byte-identical test; delta builder in the signer (`added`/`removed` between consecutive CRLs) and the 30-CRL history on `www.ham`.
 2. `www.ham` endpoints: `GET /bcast/<channel>/head`, `GET /bcast/<channel>/<seq>`, `POST /bcast/<channel>`; CRL channels fed from the existing CRL fetch cron.
 3. Relay side (`hams_local_relay`): channel table, `SUB` soft state, head verify and dedup, HTTP cache serving, daily head fetch for the CRL, store-latest-CRL with the `thisUpdate`/number rule already required by the SSH note.
 4. Test on a real AREDN node: UDP and HTTP reachability between relays behind two nodes (firewall forwarding).
