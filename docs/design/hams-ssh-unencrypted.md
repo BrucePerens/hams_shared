@@ -64,7 +64,7 @@ Estimated size (my estimate, unmeasured): OpenSSH, about 400 to 800 lines of C: 
 
 ### Revocation, offline: cached CRL
 
-Each end keeps the identity CRL (members) and the relay CRL (nodes), signed by the operating CAs, refreshed when online (the node already receives the signed deprecation list; the CRL can ride the same refresh; a client refreshes when the member opens hams.com). Verification uses the cached CRL; a certificate whose serial is listed is refused.
+Each end keeps the identity CRL (members) and the relay CRL (nodes), signed by the operating CAs, refreshed from `www.ham` over the hams.com network (see CRL distribution below). Verification uses the cached CRL; a certificate whose serial is listed is refused.
 
 **Decided by Bruce: a node that cannot get a current CRL keeps using the old one. A stale CRL never locks out a certificate that is not on it** (no fail-closed, no grace timer, no override needed). PKIX-SSH refuses everything once the CRL is past its `nextUpdate`, so on PKIX-SSH the node needs a patch (or a config trick) that accepts an expired CRL as the last known list, and our Dropbear verifier simply ignores `nextUpdate` for the revocation decision (it still logs and shows the CRL age, so an operator can see it is old). A node that has never held any CRL has no list to apply and accepts certificates that chain to the roots; the package ships the CRL current at build time. Residual risk, accepted: a key revoked after the node's last refresh keeps working on that node until the node next gets a CRL.
 
