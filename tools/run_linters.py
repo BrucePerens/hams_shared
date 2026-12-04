@@ -2799,6 +2799,13 @@ def main():
         [python_exec, os.path.join(dir_path, "tools", "check_claims_freshness.py"), repo_root],
     )
 
+    # check_explain_freshness -- advisory (lint_advisory.ADVISORY_STEPS): docs/explain sections whose cited anchors or watched files
+    # changed since their `Read against:` sha. Reads git history of the checkout and its siblings, so it runs where claims freshness does.
+    _add(
+        "check_explain_freshness",
+        [python_exec, os.path.join(dir_path, "tools", "check_explain_freshness.py"), repo_root],
+    )
+
     # 54. check_xml_attribute_position_comment -- a defensive, STYLE-ONLY convention: flags an
     # XML comment placed as a direct sibling of <attribute> elements inside an
     # <xpath ... position="attributes"> block. Originally added (2026-09-28/29/2026-10-01) as a

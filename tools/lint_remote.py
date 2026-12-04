@@ -66,6 +66,7 @@ LOCAL_ONLY = frozenset(
         "check_noupdate_edits",
         "check_staged_files",
         "check_claims_freshness",
+        "check_explain_freshness",
         "check_cargo_deny",
     }
 )
