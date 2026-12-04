@@ -108,12 +108,18 @@ def _roots(com_root):
     return [r for r in candidates if os.path.exists(os.path.join(r, ".git")) or os.path.isdir(os.path.join(r, ".git"))]
 
 
+def _keys(name):
+    """A doc citation `module:name` matches a code anchor written `module:name` or just `name` (the module is then the file's)."""
+    return {name, name.split(":", 1)[-1]}
+
+
 def _anchor_state(name, sha, when, index, memo):
     """"current" | "stale" | "missing" for one anchor: its hash at the read sha against the hash now. `missing` = not defined at the
     read sha (new, renamed or moved since) or not defined now; unknown to `index` is "gone"."""
-    info = index.get(name)
-    if info is None:
+    key = next((k for k in _keys(name) if k in index), None)
+    if key is None:
         return "gone"
+    info, name = index[key], key
     rev = _rev_in(info.root, sha, when)
     rel = os.path.relpath(info.path, info.root)
     old = _hash_at(info.root, rev, rel, name, memo) if rev else None
@@ -146,7 +152,7 @@ def check_docs(com_root):
             sections = parse_doc(handle.read())
         if any(s["sha"] for s in sections):
             parsed[path] = sections
-    wanted = {name for sections in parsed.values() for s in sections for name in s["anchors"]}
+    wanted = {k for sections in parsed.values() for s in sections for name in s["anchors"] for k in _keys(name)}
     index = {}
     if wanted:
         for root in roots:
@@ -199,7 +205,7 @@ def for_files(com_root, files):
         with open(doc_path, encoding="utf-8") as handle:
             sections = parse_doc(handle.read())
         for s in sections:
-            hits = sorted(set(s["anchors"]) & set(defined))
+            hits = sorted(n for n in s["anchors"] if _keys(n) & set(defined))
             if not hits:
                 continue
             when = _commit_time(roots, s["sha"]) if s["sha"] else None
@@ -208,9 +214,10 @@ def for_files(com_root, files):
                 if when is None:
                     states.add("no Read against")
                     continue
-                root, path = defined[name]
-                info = ccf.AnchorInfo(root, path, ccf.anchor_hashes_from_text(ccf._read_text(path), path, {name}).get(name))
-                states.add(_anchor_state(name, s["sha"], when, {name: info} if info.hashes else {}, memo))
+                code_name = next(k for k in _keys(name) if k in defined)
+                root, path = defined[code_name]
+                found = ccf.anchor_hashes_from_text(ccf._read_text(path), path, {code_name}).get(code_name)
+                states.add(_anchor_state(code_name, s["sha"], when, {code_name: ccf.AnchorInfo(root, path, found)} if found else {}, memo))
             state = "current" if states == {"current"} else "STALE or unverified (" + ", ".join(sorted(states - {"current"})) + ")"
             gap = " (gap table)" if "gap" in s["heading"].lower() else ""
             cites = ", ".join(f"{n}@{s['anchors'][n][0]}" for n in hits)

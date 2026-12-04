@@ -7,7 +7,7 @@ import unittest
 import check_explain_freshness as cef
 
 A = "[@" + "ANCHOR: "  # keeps the temp files' anchors out of this file's own anchor scan
-CODE = "# " + A + "mod:guard]\ndef guard(user):\n    # comment\n    return user.is_adult\n"
+CODE = "# " + A + "mod:guard]\ndef guard(user):\n    # comment\n    return user.is_adult\n\n\n# " + A + "bare_name]\ndef bare():\n    return 1\n"
 
 
 def git(root, *args):
@@ -51,6 +51,16 @@ class ExplainFreshnessTest(unittest.TestCase):
         text = f"## A\nRead against: {self.sha}\n### B\nRead against: abcdef1\n## C\n"
         by = {s["heading"]: s["sha"] for s in cef.parse_doc(text)}
         self.assertEqual(by, {"(header)": None, "A": self.sha, "B": "abcdef1", "C": None})
+
+    # Tests [@ANCHOR: check_explain_freshness:check_docs]
+    def test_module_prefixed_citation_of_an_anchor_written_without_the_prefix(self):
+        text = open(os.path.join(self.root, "docs/explain/doc.md")).read() + f"\nBare {A}mod:bare_name].\n"
+        self.write("docs/explain/doc.md", text)
+        self.commit("bare")
+        self.assertEqual(cef.check_docs(self.root)[0], [])
+        self.write("mod/code.py", CODE.replace("return 1", "return 2"))
+        self.commit("bare changed")
+        self.assertTrue(any("mod:bare_name: stale" in p for p in cef.check_docs(self.root)[0]))
 
     # Tests [@ANCHOR: check_explain_freshness:check_docs]
     def test_clean_then_comment_only_change_is_still_clean(self):
