@@ -286,10 +286,10 @@ A separate agent reviewed an earlier draft and then this design (two reviews, 20
 9. Firefox fork, in order: Necko scheme and connection (with the `https` checks reviewed), cookie partition, certificate verifier, mixed-content and cross-scheme rules, bolt and panel, station-ID caps; then Android; packaging, signing, update channel.
 10. Chromium patch set (quilt series, ungoogled-chromium layout), in order: BoringSSL patch, `//url` and `//net` scheme and request path, cookie partition, certificate verification, `SecurityLevel` and omnibox and page-info (desktop), then the Android UI; per-release rebase and build runbook.
 11. A wolfSSL port of the proxy for low-flash nodes, only if a target needs it.
+12. Correct the browser sketch in the ssh note (PR #1617): a plain-HTTP page using WebCrypto cannot work (WebCrypto needs a secure context, MDN `Crypto.subtle`), and the browser path is `ham://` as above; also its stale-CRL wording if it relied on `member_local.rs`.
 13. The `ham://` switch (section 3.8): preference, flag, policy, Android toggle, the explainer page, first-enable text; tests that nothing leaves the machine when off.
 14. The destination check and the signed `ham-prefixes` list (section 3.9): list format and signer, publication on `www.ham` and the #1618 channel, browser verifier, scheduler and shipped copy, address check at connect and on redirects, tests for private addresses, rebinding, mapped addresses and rollback.
 15. Shared Rust crate `ham_tls` (section 7): the vendored rustls patch, suites, verifier, policy; fuzz and cross-test against OpenSSL; MIPS check; then migrate `ham_proxy` and the relay to it; per-browser spikes (Firefox socket provider, Chromium `SSLClientSocket` over cxx).
-12. Correct the browser sketch in the ssh note (PR #1617): a plain-HTTP page using WebCrypto cannot work (WebCrypto needs a secure context, MDN `Crypto.subtle`), and the browser path is `ham://` as above; also its stale-CRL wording if it relied on `member_local.rs`.
 
 ## Sources
 
