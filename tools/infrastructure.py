@@ -15656,6 +15656,8 @@ RUNTIME_PIP_PACKAGES = (
     "pyopenssl>=26.4.0",
     # Odoo html_sanitize on listing/news HTML: Cleaner leaves javascript: in xlink:href and conditional comments (PYSEC-2026-2614, CVE-2026-141555)
     "lxml-html-clean>=0.4.7",
+    # ham_ipv6net ns_answers parses UDP replies from a member-named name server: wire-name decompression CPU DoS (CVE-2026-114605)
+    "dnspython>=2.9.2",
     "pgeocode",
     "telnetlib3",
     "mcp",
