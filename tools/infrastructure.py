@@ -15654,6 +15654,8 @@ RUNTIME_PIP_PACKAGES = (
     "pillow>=13.0.0",
     "cryptography>=50.0.2",
     "pyopenssl>=26.4.0",
+    # Odoo html_sanitize on listing/news HTML: Cleaner leaves javascript: in xlink:href and conditional comments (PYSEC-2026-2614, CVE-2026-141555)
+    "lxml-html-clean>=0.4.7",
     "pgeocode",
     "telnetlib3",
     "mcp",
