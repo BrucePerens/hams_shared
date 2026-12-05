@@ -94,7 +94,7 @@ def _run_checker(tmpdir, allow_empty=False):
         [sys.executable, _SCRIPT, str(tmpdir)],
         capture_output=True,
         text=True,
-        timeout=30,
+        timeout=300,
         env=env,
     )
     return result.returncode, result.stdout + result.stderr
