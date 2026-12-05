@@ -47,6 +47,7 @@ ALLOWED_WITHOUT_SHIELD_OR_LOGIN = {
     ("ham_onboarding", "cert_login_complete"): "client-certificate sign-in: consumes the one-time token (verify_cert_login_token)",
     ("ham_rig_reports", "post_report"): "anonymous relay rig report: JSON only, size capped, validated, rate limited in Redis",
     ("ham_simulated_band", "eligibility"): "read-only preview for the console; writes nothing",
+    ("ham_net_bcast", "post"): "bulletin upload: the body carries the author certificate signature, verified against the CA files; seq and storage caps",
 }
 
 
