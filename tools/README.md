@@ -2733,7 +2733,7 @@ Purpose: the pip distributions every provisioned host gets because no Debian pac
 mcp, adif-io, playwright (the ACMA scraper), curl_cffi (`smart_download`'s browser TLS fingerprint), google-cloud-kms
 (the CA signer). A tuple of str at module level in `infrastructure.py`. `provision_environment()` installs it with
 `pip3 install <names> --ignore-installed typing_extensions --break-system-packages` (the first four entries are version
-floors: aiohttp>=3.14.4, pillow>=13.0.0, cryptography>=50.0.2, pyopenssl>=26.4.0, the builds hams1 runs from
+floors: aiohttp>=3.14.4, pillow>=13.0.0, cryptography>=50.0.2, pyopenssl>=26.4.0, lxml-html-clean>=0.4.7, the builds hams1 runs from
 /usr/local; Debian's older ones carry open advisories); `provision_pip_packages()` does the same when any one is
 missing or below its floor. Read-only at run time. Tests: `PipTests`.
 
