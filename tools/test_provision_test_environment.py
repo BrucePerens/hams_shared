@@ -492,6 +492,10 @@ class PipTests(unittest.TestCase):
             _quiet(pte.provision_pip_packages, run, [], pte.Report())
         self.assertEqual(len(run.calls), 1)
         self.assertNotIn("uninstall", run.calls[0])
+        # pip cannot uninstall Debian's yarl/multidict/... (no RECORD file): --ignore-installed must apply to the whole
+        # command, so aiohttp and its Debian-owned dependencies are installed over them.
+        self.assertIn("--ignore-installed", run.calls[0])
+        self.assertLess(run.calls[0].index("aiohttp>=3.14.4"), run.calls[0].index("--ignore-installed"))
 
     def test_the_lists_are_what_provision_environment_installs(self):
         self.assertIn("playwright", infrastructure.RUNTIME_PIP_PACKAGES)
