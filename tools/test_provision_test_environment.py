@@ -474,6 +474,29 @@ class PipTests(unittest.TestCase):
         self.assertEqual(run.calls[1][-3:], list(infrastructure.TEST_PIP_PACKAGES) + ["--ignore-installed"])
         self.assertEqual(len(run.calls), 2)
 
+    # Tests [@ANCHOR: provision_test_environment:_pip_installed]
+    def test_probe_honours_a_version_floor(self):
+        probe = pte._pip_installed(sys.executable)
+        present = next(iter(importlib.metadata.distributions())).metadata["Name"]
+        have = importlib.metadata.version(present)
+        self.assertTrue(probe(f"{present}>={have}"))
+        self.assertFalse(probe(f"{present}>=99999"))
+
+    # Tests [@ANCHOR: infrastructure:runtime_pip_packages]
+    def test_runtime_pip_floors_and_no_cryptography_uninstall(self):
+        for floor in ("aiohttp>=3.14.4", "pillow>=13.0.0", "cryptography>=50.0.2", "pyopenssl>=26.4.0"):
+            self.assertIn(floor, infrastructure.RUNTIME_PIP_PACKAGES)
+        with patch.object(pte, "_pip_installed", return_value=lambda n: "aiohttp" not in n), \
+                patch.object(pte.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)):
+            run = Recorder()
+            _quiet(pte.provision_pip_packages, run, [], pte.Report())
+        self.assertEqual(len(run.calls), 1)
+        self.assertNotIn("uninstall", run.calls[0])
+        # pip cannot uninstall Debian's yarl/multidict/... (no RECORD file): --ignore-installed must apply to the whole
+        # command, so aiohttp and its Debian-owned dependencies are installed over them.
+        self.assertIn("--ignore-installed", run.calls[0])
+        self.assertLess(run.calls[0].index("aiohttp>=3.14.4"), run.calls[0].index("--ignore-installed"))
+
     def test_the_lists_are_what_provision_environment_installs(self):
         self.assertIn("playwright", infrastructure.RUNTIME_PIP_PACKAGES)
         self.assertEqual(infrastructure.TEST_PIP_PACKAGES, ("hypothesis", "pip-audit"))

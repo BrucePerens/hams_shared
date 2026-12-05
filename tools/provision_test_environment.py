@@ -396,15 +396,17 @@ def provision_apt_packages(run, os_id, report, plan=False):
 
 # [@ANCHOR: provision_test_environment:missing_pip_distributions]
 def missing_pip_distributions(names, installed):
-    """The names in `names` whose distribution is not installed; `installed(name) -> bool`. Pure."""
+    """The entries of `names` (a name or a PEP 508 spec such as "aiohttp>=3.14.4") that are not installed or below
+    their floor; `installed(spec) -> bool`. Pure."""
     return [name for name in names if not installed(name)]
 
 
 # [@ANCHOR: provision_test_environment:_pip_installed]
 def _pip_installed(python):
     def probe(name):
-        res = subprocess.run([python, "-c", "import importlib.metadata as m, sys; m.version(sys.argv[1])", name],
-                             capture_output=True, text=True)
+        code = ("import importlib.metadata as m, sys; from packaging.requirements import Requirement as R; "
+                "r = R(sys.argv[1]); sys.exit(0 if r.specifier.contains(m.version(r.name), prereleases=True) else 1)")
+        res = subprocess.run([python, "-c", code, name], capture_output=True, text=True)
         return res.returncode == 0
     return probe
 
@@ -412,8 +414,7 @@ def _pip_installed(python):
 # [@ANCHOR: provision_test_environment:provision_pip_packages]
 def provision_pip_packages(run, no_apt_candidate, report, python="/usr/bin/python3"):
     """pip for the system interpreter, each group only when something in it is missing: the PIP_FALLBACK_APT_PACKAGES
-    of the apt names with no candidate, RUNTIME_PIP_PACKAGES (then pip's cryptography is removed, as provisioning
-    does, so Debian's python3-cryptography wins), TEST_PIP_PACKAGES; PyMuPDF 1.25 when `import pymupdf` fails (Ubuntu
+    of the apt names with no candidate, RUNTIME_PIP_PACKAGES (with their version floors), TEST_PIP_PACKAGES; PyMuPDF 1.25 when `import pymupdf` fails (Ubuntu
     24.04's python3-fitz has no such module) and mypy when `python3 -m mypy` fails."""
     probe = _pip_installed(python)
     pip = [python, "-m", "pip", "install", "-q", "--break-system-packages"]
@@ -425,8 +426,6 @@ def provision_pip_packages(run, no_apt_candidate, report, python="/usr/bin/pytho
         report.changed(f"pip installed {' '.join(missing)}")
     if missing_pip_distributions(infrastructure.RUNTIME_PIP_PACKAGES, probe):
         run(pip + list(infrastructure.RUNTIME_PIP_PACKAGES) + ["--ignore-installed", "typing_extensions"])
-        run([python, "-m", "pip", "uninstall", "-y", "-q", "cryptography", "cffi", "pycparser",
-             "--break-system-packages"])
         report.changed("pip installed RUNTIME_PIP_PACKAGES")
     if missing_pip_distributions(infrastructure.TEST_PIP_PACKAGES, probe):
         run(pip + list(infrastructure.TEST_PIP_PACKAGES) + ["--ignore-installed"])

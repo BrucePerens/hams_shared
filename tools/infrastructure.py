@@ -15645,6 +15645,15 @@ PIP_FALLBACK_APT_PACKAGES = {"awscli": "awscli"}
 # installs them with `pip3 install ... --ignore-installed typing_extensions --break-system-packages`; provision.py
 # --test-environment installs the missing ones. Full entry: tools/README.md.
 RUNTIME_PIP_PACKAGES = (
+    # Version floors (hams1 audit 2026-12-03): Debian trixie's aiohttp 3.11.16 and Pillow 11.1.0 carry about 50 open
+    # advisories each, our three aiohttp daemons and the picture upload paths reach some of them. hams1 and the dev box
+    # run the pip builds in /usr/local, which win over /usr/lib. cryptography and pyOpenSSL are pip builds too (hams1
+    # runs cryptography 50.0.2, pyOpenSSL 26.4.0), so the old "uninstall pip's cryptography" step is gone: it would
+    # downgrade a host to Debian's 43. provision_test_environment checks the floor, not only that a distribution exists.
+    "aiohttp>=3.14.4",
+    "pillow>=13.0.0",
+    "cryptography>=50.0.2",
+    "pyopenssl>=26.4.0",
     "pgeocode",
     "telnetlib3",
     "mcp",
@@ -15938,19 +15947,6 @@ def provision_environment(
                 + list(RUNTIME_PIP_PACKAGES)
                 + ["--ignore-installed", "typing_extensions", "--break-system-packages"]
             )
-            # Remove pip's cryptography to prevent it from shadowing Debian's python3-cryptography, which breaks python3-openssl
-            run_cmd_func(
-                [
-                    "pip3",
-                    "uninstall",
-                    "-y",
-                    "cryptography",
-                    "cffi",
-                    "pycparser",
-                    "--break-system-packages",
-                ]
-            )
-
             if is_test:
                 # docs/proposals/CODE_REVIEW_PROCESS.md's own "Still not
                 # formalized" note: hypothesis (ham_com's property-based

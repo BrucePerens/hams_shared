@@ -2732,9 +2732,10 @@ hand-installed by hams_com `devbox_tools/lima/provision_hams_test_vm.py` and `de
 Purpose: the pip distributions every provisioned host gets because no Debian package exists: pgeocode, telnetlib3,
 mcp, adif-io, playwright (the ACMA scraper), curl_cffi (`smart_download`'s browser TLS fingerprint), google-cloud-kms
 (the CA signer). A tuple of str at module level in `infrastructure.py`. `provision_environment()` installs it with
-`pip3 install <names> --ignore-installed typing_extensions --break-system-packages` and then removes pip's
-cryptography, cffi and pycparser so Debian's python3-cryptography wins; `provision_pip_packages()` does the same
-when any one is missing. Read-only at run time. Tests: `PipTests`.
+`pip3 install <names> --ignore-installed typing_extensions --break-system-packages` (the first four entries are version
+floors: aiohttp>=3.14.4, pillow>=13.0.0, cryptography>=50.0.2, pyopenssl>=26.4.0, the builds hams1 runs from
+/usr/local; Debian's older ones carry open advisories); `provision_pip_packages()` does the same when any one is
+missing or below its floor. Read-only at run time. Tests: `PipTests`.
 
 ### `[@ANCHOR: infrastructure:test_pip_packages]` `TEST_PIP_PACKAGES`
 
@@ -2959,8 +2960,7 @@ Argument `python`: path to the interpreter whose packages count (the system inte
 
 Purpose: step 5's pip part, as `provision_environment()` installs it. `no_apt_candidate` is
 `provision_apt_packages()`'s result. Each group only when one of its members is missing: the pip fallbacks of
-`no_apt_candidate`; `RUNTIME_PIP_PACKAGES` (then pip's cryptography, cffi and pycparser are removed so Debian's
-python3-cryptography wins); `TEST_PIP_PACKAGES`; `pymupdf>=1.25,<1.26` (`--no-deps`) when `import pymupdf` fails
+`no_apt_candidate`; `RUNTIME_PIP_PACKAGES` (floors checked, not only presence); `TEST_PIP_PACKAGES`; `pymupdf>=1.25,<1.26` (`--no-deps`) when `import pymupdf` fails
 (Ubuntu 24.04's python3-fitz has no such module; Debian 13 ships 1.25); `mypy` when `python -m mypy` fails. All with
 `--break-system-packages`, system-wide, so the odoo user sees them. Raises `CalledProcessError` from pip. Tests:
 `PipTests`.
