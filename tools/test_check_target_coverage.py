@@ -24,6 +24,7 @@ EXEMPT = {
     "check_private_by_default.py": "a ratchet over rpc_exposure.json files found by the diff, with its own missing-file handling",
     "check_bot_compliance.py": "probes this host's public IP and reverse DNS; it scans nothing, and an unanswered probe already exits 1",
     "check_staged_files.py": "a git hook over the index; nothing staged is the normal case, and a failed git call raises",
+    "check_explain_freshness.py": "advisory; a checkout without docs/explain (hams_open) is the normal case and answers 'nothing to check'",
     "check_summation_bias.py": "compares staged or changed files with HEAD; it has no directory scan",
 }
 
