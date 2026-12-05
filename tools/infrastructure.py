@@ -15658,6 +15658,8 @@ RUNTIME_PIP_PACKAGES = (
     "lxml-html-clean>=0.4.7",
     # ham_ipv6net ns_answers parses UDP replies from a member-named name server: wire-name decompression CPU DoS (CVE-2026-114605)
     "dnspython>=2.9.2",
+    # the crawl/sync daemons select() over untrusted third-party HTML: quadratic/deep-nesting matching (CVE-2026-126190/126192; PYSEC-2026-3071/3072, 4170/4171)
+    "soupsieve>=4.0.0",
     "pgeocode",
     "telnetlib3",
     "mcp",
