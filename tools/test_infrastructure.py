@@ -5031,6 +5031,17 @@ class BackupSelftestUnitWindowTests(unittest.TestCase):
         self.assertLessEqual(8.25 + hours, 13.0)
 
 
+class BackupSelftestScratchMountTests(unittest.TestCase):
+    """hams1 keeps its SSD out of the scratch restore: /var/lib/hams-backup-selftest/scratch is an NFS mount of a dev-box /storage directory
+    (docs/runbooks/BACKUP_SELFTEST.md section 8). The unit must pull that mount in before it starts, and the mount sits under a ReadWritePaths
+    directory, so the sandbox keeps seeing it. With no mount unit for the path the line only requires the parent filesystems."""
+
+    def test_unit_requires_the_scratch_mount(self):
+        unit = [s for s in infra.MANIFEST["static_files"] if s["path"].endswith("hams-backup-selftest.service")][0]["content"]
+        self.assertIn("RequiresMountsFor=/var/lib/hams-backup-selftest/scratch\n", unit)
+        self.assertIn("ReadWritePaths=/var/lib/hams-backup-selftest ", unit)
+
+
 class BackupSelftestDirectoryTests(unittest.TestCase):
     """hams-backup-selftest.service lists /var/lib/hams-backup-selftest in ReadWritePaths; systemd fails the unit at namespace setup
     (status 226) when a ReadWritePaths directory is missing, and nothing created it. The state directory is 755 because the

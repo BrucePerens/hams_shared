@@ -5323,6 +5323,8 @@ Description=Weekly backup self-test: archive, age, WAL chain, verify, kopia rest
 After=network-online.target postgresql.service
 Wants=network-online.target
 ConditionPathExists=/opt/hams/etc/backup_selftest/config.json
+# The scratch restore lives on an NFS mount from the dev box (/storage), not on hams1's SSD; systemd mounts it first when the host has one.
+RequiresMountsFor=/var/lib/hams-backup-selftest/scratch
 
 [Service]
 Type=oneshot
