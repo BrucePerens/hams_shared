@@ -1,7 +1,7 @@
 # Reliable broadcast on the hams.com network (design note, draft)
 
-Status: draft for review, 2026-12-04. To-do: `night_shift_todo/high/hams-net-reliable-broadcast-crl-first.md` (hams_com).
-Related: `docs/design/hams-ssh-unencrypted.md` (hams_shared PR #1617, the cached-CRL rule), `docs/explain/signing-keys-and-certificates.md` (hams_com PR #13105, gap G01).
+Status: reviewed and ready to merge, 2026-12-04 (review findings folded in; decisions D1 to D11 are Bruce's, built to the recommended answers until he says otherwise). To-do: `night_shift_todo/high/hams-net-reliable-broadcast-crl-first.md` (hams_com).
+Related: `docs/design/hams-ssh-unencrypted.md` (hams_shared PR #1617, the cached-CRL rule), `docs/explain/signing-keys-and-certificates.md` (hams_com, merged; gap G01).
 
 ## Goal and scope
 
@@ -11,9 +11,9 @@ Ships first: the CRL channel on the general mechanism, plus fixing the CRL's gro
 
 ## 1. The CRL itself (ships first)
 
-### 1.1 Stop it growing (G01)
+### 1.1 Stop it growing (G01), shipped
 
-The identity and relay CRLs list every revocation ever recorded (`daemons/relay_ca/main.py` `_publish_crl`). RFC 5280 section 5 (introduction) describes a complete CRL as listing all revoked *unexpired* certificates in its scope, so dropping expired entries is the standard behaviour. Rule: `_publish_crl` omits a revoked certificate whose `notAfter` is more than 30 days in the past. The 30 days cover nodes with a slow clock; a node also rejects an expired certificate by date, so a pruned entry loses nothing. The `issued` table already stores validity; the revoked record needs `not_after` copied in (or joined). Hard work belongs to the existing G01 to-do (`night_shift_todo/high/identity-crl-never-pruned-and-one-mib-reply-cap-stops-revocations-b3d5f1a7.md`); this note only requires that its fix is the pruning above, so the size is bounded by *live* revoked certificates, not by history.
+G01 is fixed on main (hams_com `daemons/relay_ca/main.py`: `expired_serials` and `_publish_crl`, test `test_the_crl_drops_expired_certificates_and_stays_under_the_one_mib_reply_cap`). `_publish_crl` omits a revoked certificate once it is past its `notAfter` (RFC 5280 section 5.3.3; a node also rejects an expired certificate by date) and keeps the record in the signer's `revoked` table. There is no grace period: the first draft of this note proposed 30 days for slow clocks, and that is dropped (D7), because a node whose clock is that wrong has a larger problem than one CRL entry. The CRL is bounded by *live* revoked certificates, not by history. Nothing in this note's work changes it.
 
 Size (my estimate, unmeasured): a DER CRL entry for a 64-bit serial with a date and reason is about 40 bytes (the JSON the signer returns is about 73 per entry, measured in G01). 100 live entries is about 4 KB, 2,000 is about 80 KB. Pruning bounds the full file; the delta of section 1.2 keeps the usual broadcast under about 250 bytes anyway (measured, the delta alone).
 
@@ -68,7 +68,13 @@ This departs slightly from "creator's key plus a name": for a callsign publisher
 
 ### 2.2 Messages
 
-A message is the signed tuple of section 1.2 plus a certificate fingerprint, and its payload (a delta or one frame-sized piece) is at most 64 KiB, and a whole file fetched by HTTP at most 1 MiB (decision D4); the head carries the namespace and name in clear, and a receiver checks that they hash to `channel_id`. Replay protection is `seq`: a per-channel counter set by the publisher, strictly increasing; a message with `seq` not above the highest accepted is dropped (this is the duplicate suppression, one integer per channel per node). The certificate leaf (about 700 bytes) is sent only on request by fingerprint, since the intermediates are pinned in every node. A message is verified against the certificate's validity at `issued_at`, with `issued_at` no more than 24 hours ahead of the receiver's clock; a certificate that appears in the cached CRL at all is refused (the check is at receipt, a revoked certificate's messages are not accepted whatever `issued_at` says). A CRL message is exempt from the `issued_at` clock check, since the CA's signature and the CRL number decide it; this lets a node with a slow clock recover.
+A message is the signed tuple of section 1.2 plus a certificate fingerprint, and its payload (a delta or one frame-sized piece) is at most 64 KiB, and a whole file fetched by HTTP at most 1 MiB (decision D4); the head carries the namespace and name in clear, and a receiver checks that they hash to `channel_id`. Replay protection is `seq`: a per-channel counter set by the publisher, strictly increasing; a message with `seq` not above the highest accepted is dropped (this is the duplicate suppression, one integer per channel per node). The certificate leaf (about 700 bytes) is sent only on request by fingerprint, since the intermediates are pinned in every node. **`seq` amendment (requested by the host-table note, section 2 rule 4).** The highest accepted `seq` is kept per channel *and per signing-certificate serial*, so a publisher whose certificate rotated (a new serial, `seq` restarting) is not locked out. A message from a different serial than the stored version's is accepted when its certificate's `notBefore` is later than the stored version's certificate's `notBefore` (it is the newer certificate of the same callsign); an older certificate's message is dropped. The stored version records the serial and `notBefore`. For `hams.com` channels the issuer key never changes serial, so nothing differs.
+
+A message is verified against the certificate's validity at `issued_at`, with `issued_at` no more than 24 hours ahead of the receiver's clock; a certificate that appears in the cached CRL at all is refused (the check is at receipt, a revoked certificate's messages are not accepted whatever `issued_at` says). A CRL message is exempt from the `issued_at` clock check, since the CA's signature and the CRL number decide it; this lets a node with a slow clock recover.
+
+Residual risk, accepted: a stolen key whose certificate has expired (and whose CRL entry is therefore pruned, section 1.1) could sign a back-dated `issued_at` with a higher `seq`. Two rules limit it. `www.ham` accepts a post only if the certificate is valid at `www.ham`'s own clock now and `issued_at` is within 24 hours of that clock, so nothing reaches the tree through the rendezvous; and a node accepts pushes and heads only from its configured upstream (the cookie in section 2.3), never from an arbitrary source. A node fetching from an untrusted upstream cache is exposed until the message is superseded.
+
+**HTTP transfer encoding.** `GET /bcast/<channel>/<N>` and `.../delta/<N>` may be sent with HTTP `Content-Encoding` (zstd or gzip) when the client's `Accept-Encoding` allows; the announced SHA-256 and the 1 MiB cap are over the decoded bytes, and a decoder caps its output at the cap. The wire message and the delta of section 1.2 are unchanged.
 
 Channel kind, a flag in the head: `latest_only` (a state: CRL, manifest, operator list; a node needs only the newest, a gap in `seq` is fine) or `log` (every message matters; a gap is fetched, section 2.5). Only `latest_only` ships first.
 
@@ -139,21 +145,21 @@ RF transmission needs a licensed station. A `key:` publisher has no callsign. Re
 - D1. Ship phase 1 only (head and delta push, HTTP cache tree for full files, daily head fetch) for the CRL; phase 2 (chunk push with NACK) later if measurement shows hub fan-out hurts. Recommended: yes.
 - D2. Airtime caps (section 5): 6 messages/hour and 256 KiB/day per publisher callsign, 2 kbit/s average and 20 kbit/s burst per RF link, 64 KiB per message. These are the only restrictions on publishing; change or approve.
 - D3. Key-only (no callsign) publishers: internet-side only (recommended) or also on RF under the forwarder's call.
-- D4. www.ham retention: last message for `latest_only`, 1 MiB / 30 days per `log` channel; and a per-callsign storage cap (suggested 5 MiB).
+- D4. www.ham retention: last 30 versions for `latest_only` (section 2.3), 1 MiB / 30 days per `log` channel; and a per-callsign storage cap (suggested 5 MiB).
 - D5. FEC (RaptorQ): none now; add repair symbols only for a one-way link. Recommended: defer.
 - D6. Channel namespace for callsign publishers is the certified callsign (not the raw key), so key rotation does not orphan subscribers (section 2.1).
-- D7. CRL pruning grace: 30 days after `notAfter`.
+- D7. Resolved, no decision needed: G01 shipped with no grace period (section 1.1).
 - D8. Generic overlay (GRE-in-UDP, VXLAN, Geneve): none now (recommended); if one is ever built, carry only signed traffic and skip a per-packet MAC, or add an HMAC (24 bytes per packet plus key distribution).
 - D9. Full-file CRL broadcast cadence: weekly (recommended; on demand always by fetch). Daily is 4 KB per tree link per day at 100 live entries.
 - D10. Binary delta format: zstd patch-from, tag 1 (section 1.2). Recommended: yes; bsdiff or VCDIFF can be added under another tag.
+- D11. Back-dated messages from an expired, stolen key (section 2.2, residual risk): accept the two limits there (recommended), or require every node to have a trustworthy clock and check validity at receipt.
 
-## 9. Implementation to-dos (written to `night_shift_todo/` after the review)
+## 9. Implementation to-dos (written to `hams_com/night_shift_todo/` with this review)
 
-1. CRL pruning in `daemons/relay_ca` (belongs to the G01 to-do): drop entries 30 days past `notAfter`; test with a CRL that stays flat over expiry.
-2. Stable entry order in `lib.build_crl`; on `www.ham`, keep the last 30 versions of each file and build the zstd patch-from delta (format tag 1); a CLI-to-Rust-crate round-trip test; the subscriber apply, hash check, CA check and fallback.
-3. `www.ham` endpoints: `GET /bcast/<channel>/head`, `GET /bcast/<channel>/<seq>`, `POST /bcast/<channel>`; CRL channels fed from the existing CRL fetch cron.
-4. Relay side (`hams_local_relay`): channel table, `SUB` soft state, head verify and dedup, HTTP cache serving, daily head fetch for the CRL, store-latest-CRL with the `thisUpdate`/number rule already required by the SSH note.
-5. Test on a real AREDN node: UDP and HTTP reachability between relays behind two nodes (firewall forwarding).
-6. On a real RF link, confirm station identification of HTTP transfers (section 6) and the upstream configuration of relays.
-   Check also that `lib.build_crl` and the signer's document store keep `_publish_crl`'s record order.
-7. Later: island `SUB` flood, phase 2 chunks and NACK, user-channel publish tooling, root/CA/manifest channels.
+1. G01 CRL pruning: done (section 1.1).
+2. `hams-net-bcast-wwwham-endpoints`: `www.ham` keeps the last 30 versions per file, builds the zstd patch-from delta (tag 1), serves `GET /bcast/<channel>/head`, `/<seq>`, `/delta/<seq>` (with `Content-Encoding`), `POST /bcast/<channel>` (verifies as section 2.2), CRL channels fed from the existing CRL fetch cron. First piece to implement.
+3. `hams-net-bcast-shared-crate`: the message, canonical signing bytes, channel id, verify, delta apply and hash check, per-serial `seq` rule, in the shared crate used by the relay and node packages, with the CLI-to-Rust-crate zstd round-trip test; stable entry order in `lib.build_crl`.
+4. `hams-net-bcast-relay-subscriber`: relay side (`hams_local_relay`): channel table, `SUB` soft state with cookie, head verify and dedup, HTTP cache serving, daily head fetch for the CRL, store-latest-CRL with the `thisUpdate`/number rule of the SSH note.
+5. `hams-net-bcast-aredn-reachability` (needs a lab AREDN node): UDP and HTTP reachability between relays behind two nodes (firewall forwarding).
+6. `hams-net-bcast-rf-station-id` (needs an RF link): confirm station identification of HTTP transfers (section 6) and the relay upstream configuration. Check also that `lib.build_crl` and the signer's document store keep `_publish_crl`'s record order.
+7. Later, not written: island `SUB` flood, phase 2 chunks and NACK, user-channel publish tooling, root/CA/manifest channels.
