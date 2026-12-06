@@ -376,7 +376,6 @@
  "docs/explain/authentication-and-privilege-boundary.md|path|night_shift_todo/medium/rpc-guard-refuses-pager-and-get-param-calls-on-hams1-cd0e4589.md",
  "docs/explain/browser-console.md|path|console_assets.rs",
  "docs/explain/browser-console.md|path|night_shift_todo/high/explain-05-browser-console-ham-shack-and-shack-console.md",
- "docs/explain/browser-console.md|path|night_shift_todo/high/green-log-message-has-no-limit-or-block-check-explain05-b04.md",
  "docs/explain/browser-console.md|path|src/bin/",
  "docs/explain/disaster-recovery.md|path|b2_backup/config.json",
  "docs/explain/disaster-recovery.md|path|conf.d/90-hams-tuning.conf",
