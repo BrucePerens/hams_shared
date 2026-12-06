@@ -15731,6 +15731,8 @@ RUNTIME_PIP_PACKAGES = (
     "dnspython>=2.9.2",
     # the crawl/sync daemons select() over untrusted third-party HTML: quadratic/deep-nesting matching (CVE-2026-126190/126192; PYSEC-2026-3071/3072, 4170/4171)
     "soupsieve>=4.0.0",
+    # Odoo auth_passkey (ham_onboarding enables passkey login) decodes member-supplied WebAuthn attestation with cbor2: Debian trixie ships 5.6.5, deep-nesting recursion crash (CVE-2026-26209), C-decoder out-of-bounds read (CVE-2025-64076), shared-reference leak (CVE-2025-68131); all fixed in 5.9.0
+    "cbor2>=5.9.0",
     "pgeocode",
     "telnetlib3",
     "mcp",
