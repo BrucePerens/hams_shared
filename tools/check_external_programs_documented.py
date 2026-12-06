@@ -33,13 +33,11 @@ from tree_files import tree_files
 HERE = os.path.dirname(os.path.abspath(__file__))
 RELAY_DIR = os.path.join("daemons", "hams_local_relay")
 
-# Dynamic launches: the function that finds the program, and the file it must be defined in (relay-relative).
-DISCOVERY_FUNCTIONS = {
-    "find_pat_binary": "src/winlink.rs",
-    "find_direwolf_binary": "src/direwolf.rs",
-    "find_mercury_binary": "src/mercury.rs",
-    "find_ardopcf_binary": "src/ardop.rs",
-}
+# Dynamic launches: the function that finds the program, and the file it must be defined in (relay-relative). None now: the relay's
+# four managed programs (Pat, Direwolf, Mercury, ardopcf) were removed from the product when the native modems replaced them
+# (hams_com #13503, #13510, #13519), and with them find_pat_binary, find_direwolf_binary, find_mercury_binary, find_ardopcf_binary.
+# A new discovery function is added here and named in ADR 0114.
+DISCOVERY_FUNCTIONS = {}
 
 # Relay source files that may start a program by an expression (`Command::new(path)`): a path found by a discovery function or a program
 # passed in by the caller, which the literal-name scan cannot see. A dynamic launch in any OTHER file is a finding: add the file here
