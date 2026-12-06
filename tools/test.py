@@ -622,6 +622,18 @@ class FailureExtractor:
             # with zero signal to the user -- still surfaced now, not just documented.
             _logger.warning("Failed to write live progress to %s: %s", self.progress_path, e)
 
+    def finish_progress(self):
+        """Count the last test (set_context only counts a test when the next one starts) and mark the progress file finished,
+        so a finished run does not look like it is still on its last test."""
+        curr = self.current_test
+        if curr and curr != "Initializing...":
+            if any(curr in ctx for ctx, _ in self.captured_blocks):
+                self.failed_tests += 1
+            else:
+                self.passed_tests += 1
+        self.current_test = "finished"
+        self.update_progress()
+
     def set_context(self, context_name):
         if self.capturing and self.current_block:
             self.captured_blocks.append((self.current_context, self.current_block))
@@ -643,6 +655,7 @@ class FailureExtractor:
             curr = self.current_test
             if (
                 curr
+                and curr != "Initializing..."
                 and curr != test_name
             ):
                 failed = any(
@@ -818,6 +831,8 @@ class FailureExtractor:
             self.captured_blocks.append((self.current_context, self.current_block))
             self.capturing = False
             self.current_block = []
+
+        self.finish_progress()
 
         filtered_blocks = []
         for context, block in self.captured_blocks:
