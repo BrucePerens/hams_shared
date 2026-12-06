@@ -39,7 +39,10 @@ SHARDS_NAME = "gate_shards.json"
 STAMP_SUFFIX = ".gate_stamp"
 MANIFEST_VERSION = 1
 DEFAULT_WORKSPACE = os.path.expanduser("~/workspace")
-DEFAULT_SHARDS = 4
+# Four shards ran 139 / 258 / 189 / 265 min in gate 9 (2026-12-05): shards 2 and 4 ended exactly at test.py's 4 h run cap
+# (RUN_CMD_WALL_CAP_SECONDS) with no result line, because the suite had grown ~4x past gate_module_seconds.json. Six shards bring the
+# longest to ~3 h at the same imbalance; the machine has 15 test slots (/opt/hams/etc/test_slots).
+DEFAULT_SHARDS = 6
 ENV_FILE = "/etc/profile.d/hams_test_environment.sh"
 RELAY_CRATE = "daemons/hams_local_relay"
 CONSOLE_DIR = "daemons/shack_console/console"
