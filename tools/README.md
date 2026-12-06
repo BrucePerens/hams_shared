@@ -2295,6 +2295,14 @@ Argument `trees`: a `Trees` record; only its `com` and `open` paths are listed. 
 
 Purpose: the shard split. Returns a list of lists of module names, each module in exactly one list (`gate_shards.json` form). With `previous`, old placement is kept, vanished modules dropped, new modules go to the smallest shard. Pure.
 
+### `[@ANCHOR: gate_module_seconds_from_logs:measure_log]` `measure_log(path)`
+
+Purpose: per-module and per-class seconds of one gate shard log (`<deploy-dir>/round<N>/run_shard<K>.log`): the gap between consecutive `odoo.addons.<module>.tests...: Starting` lines is charged to the module (and class) of the earlier line; the log's last module is dropped (it may still be running). Returns `({module: seconds}, {(module, class): seconds})`. Reads one file.
+
+### `[@ANCHOR: gate_module_seconds_from_logs:combine_runs]` `combine_runs(runs)`
+
+Purpose: merges several runs (oldest first) into one table for `gate_module_seconds.json`: the newest run's value wins; a module only older runs measured is scaled by the median new/old ratio of the modules both measured, so the table follows the box's current speed. Pure. The script (`--run <glob>` per run, `--write`) regenerates `gate_module_seconds.json` and the class seconds in `gate_module_splits.json`.
+
 ### `[@ANCHOR: gate_snapshot:shard_command]` `shard_command(trees, shard, log_directory, relay_binary, extra_env=None)`
 
 Purpose: the exact command line of one shard: `cd <gate hams_com> && source /etc/profile.d/hams_test_environment.sh && HAMS_OPEN_TREE=<gate hams_open> HAMS_CONSOLE_TEST_RELAY_BIN=<binary> HAMS_TEST_BATCH=off nice -n 10 python3 hams_shared/tools/test.py --wait -l <log directory> -u <modules>`. The full pipeline as the invoking user (a slot, a private network namespace, its own databases), queued (`--wait`) behind other runs; `HAMS_TEST_BATCH=off` because a snapshot run must test exactly the snapshot's commits and not join a batch of other branches. No `sudo -u odoo`, `HAMS_ISOLATED_NS` or `HAMS_CI_LOAD_GATE_RATIO`: those stalled runs. Pure; the string is run by a shell.
