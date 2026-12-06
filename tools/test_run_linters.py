@@ -177,6 +177,11 @@ class SharedWorktreeRootTests(unittest.TestCase):
             self.assertIn(f'scope_for("{step}")', source, f"{step} does not take its scan roots from scope_for")
         self.assertIn("shared_worktree_root(dir_path, repo_root)", source)
 
+    def test_the_console_node_tests_are_a_lint_step(self):
+        source = _read_source()
+        self.assertIn('"console node tests", ["node", console_node_runner]', source)
+        self.assertIn('"daemons", "shack_console", "console", "tests", "run_node.mjs"', source)
+
 
 def _make_manifest_dir(base, name):
     mod_dir = os.path.join(base, name)
