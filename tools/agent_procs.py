@@ -744,7 +744,7 @@ def start_job(name, argv, tag="", cwd=None, directory=None, timeout=DEFAULT_TIME
               kill_grace=KILL_GRACE):
     """Start `argv` as the named job `name` in its own session and process group; returns its `JobRecord`.
 
-    Output (standard output and error) goes to `<jobs dir>/<name>.log`, truncated. The record names the wrapper's pid,
+    Output (standard output and error) goes to `<jobs dir>/<name>.log`, truncated (a finished job of that name from another working directory keeps its log as `<name>.<its start time>.log`). The record names the wrapper's pid,
     process group, session and start time. Holds an exclusive lock on `<name>.lock` while checking and starting, so two
     starts of one name cannot both succeed. Raises `ProcError` for a bad name, an empty command, a wrapper whose /proc start time cannot be read, a `cwd` that is not a directory, or a job of that name that
     is still running (stop it, or wait for it, first). `timeout` seconds (0: none) and `mem_max` (`6G`; `None`: none) are
@@ -761,6 +761,9 @@ def start_job(name, argv, tag="", cwd=None, directory=None, timeout=DEFAULT_TIME
         if old is not None and job_state(old) == "running":
             raise ProcError(f"job {name} is already running (pid {old.pid}); wait for it or `stop {name}`", EX_FAILED)
         log = os.path.join(directory, name + ".log")
+        if old is not None and os.path.exists(old.log) and old.cwd != os.path.realpath(cwd or os.getcwd()):
+            # another worktree's finished job of this name (two agents both used `ready_pr`): keep its log, do not truncate it
+            os.replace(old.log, os.path.join(directory, "%s.%d.log" % (name, old.started_at)))
         with open(log, "w") as log_handle:
             env = dict(os.environ, AGENT_PROCS_JOB=name)
             child = subprocess.Popen(
