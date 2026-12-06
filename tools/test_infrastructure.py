@@ -4014,7 +4014,6 @@ class SystemdUnitPathTests(unittest.TestCase):
         backup = by_unit["backup.worker.service"]
         for path in ("/var/lib/odoo/backup_repo", "/var/backups/global", "/opt/hams/backup", "/mnt/backup"):
             self.assertIn("-" + path, backup)
-        self.assertIn("-/opt/hams/hams_com/docs/code_review_reports", by_unit["code.review.sweep.service"])
         self.assertTrue(any(item["path"] == "/opt/hams/spool/adif_uploads" for item in infra.MANIFEST["directories"]))
 
 
@@ -5802,7 +5801,6 @@ class SharedOdooAccountRatchetTests(unittest.TestCase):
     # shared odoo account by editing one place. When a unit moves to its own account, delete it here in the same change.
     PINNED_ODOO_UNITS = (
         "backup.worker.service",
-        "code.review.sweep.service",
         "hams.daemon.keys.service", "stray.odoo.shell.detector.service",
     )
 
