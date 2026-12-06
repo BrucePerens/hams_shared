@@ -19,11 +19,13 @@
 # av (PyAV) is deliberately NOT installed: the dev box does not have it, and mypy then type-checks every `import av` against PyAV's
 # own annotations (check_untyped_utility_files failed on mac1-vm that way); hams_simulated_bots' tests need it and fail to collect on the
 # dev box too.
-# scipy 1.18.1 (manylinux_2_28 wheels, both architectures) is listed because numpy 2.5.0 below is newer than the <2.5 that Debian's
+# scipy 1.18.1 (manylinux_2_28 wheels, both architectures) is listed because numpy 2.5.5 below is newer than the <2.5 that Debian's
 # python3-scipy 1.15.3 accepts: with numpy alone, every `import scipy.signal` on a host provisioned from this file warns "A NumPy version
 # >=1.23.5 and <2.5.0 is required" (the dev box did, again, on 2026-11-07, after a sudo install of this file replaced /usr/local's scipy).
 # It is the pairing recorded in hams_com devbox_tools/lima/README.md ("Python numpy and scipy"); check: python3 -W error -c 'import scipy.signal'.
-# pyopenssl 26.4.0 is the dev box's too: Debian's 25.0.0 cannot import against cryptography 50.
+# pyopenssl 26.5.1 pairs with cryptography 51 (Debian's 25.0.0 cannot import against cryptography 50 or later).
+# pyee stays 13.0.1: playwright pins it (pip refuses 16.x with playwright 1.x here); the aiortc venv of hams_simulated_bots uses 16.1.0 separately.
+# Versions aligned 2026-12-06 with the newest pin in any requirements file of the three repos (cryptography 51.0.0 as in member_cert; hams_simulated_bots stays on 50.0.2, aiortc DTLS, noted there).
 #
 # Regenerate: for each platform, `pip download --no-deps --only-binary :all: --python-version 3.13 --implementation cp
 #   --abi cp313 --abi abi3 --abi none --platform manylinux2014_<arch> --platform manylinux_2_28_<arch> ... -r PINS -d DIR`,
@@ -38,21 +40,21 @@ cairocffi==1.7.1 \
     --hash=sha256:9803a0e11f6c962f3b0ae2ec8ba6ae45e957a146a004697a1ac1bbf16b073b3f
 cairosvg==2.9.1 \
     --hash=sha256:f91c5628e834be024a0ed4544d76261cd84016a4c73bcdf26c386495825c05a1
-certifi==2026.10.18 \
-    --hash=sha256:73191c47aaa79da394e8fee2dbc2ec827432cab56311122c9e47abf79e390f62
+certifi==2026.11.20 \
+    --hash=sha256:7422df25243767b9877031a2248cb14d09ddac9beee846f4cef3d5c9191d488f
 cffi==2.1.1 \
     --hash=sha256:a931079504ecc49efed7744c476a5c343a92fabf66dec2db95edb1b2fdc770e2 \
     --hash=sha256:f16c709686a78c727bbbf059f92b0bf41c6fc60deec706d2dc19f529175a6125
-click==8.4.2 \
-    --hash=sha256:e6f9f66136c816745b9d65817da91d61d957fb16e02e4dcd0552553c5a197b76
-cryptography==50.0.2 \
-    --hash=sha256:630ebfea3bf689d075f82316324ff7433dc447fe6bc1bfc76524b74b4a9567d2 \
-    --hash=sha256:79def8d059362e7831389ed3be0ecdf58a89386e1271e35dd9f5af84e81bffd0
+click==8.5.1 \
+    --hash=sha256:8bb5376d2006950386f8c6427613334a2acadc5f559cb80e638d00b4df957e37
+cryptography==51.0.0 \
+    --hash=sha256:d377381691102a232e35e8f9a2e43db430e059c62a4b39c747826e630ad694c4 \
+    --hash=sha256:007677e0c867b98b5c94e1e907a8414deb35df684af772cffde4b02b78e898ee
 cssselect2==0.9.0 \
     --hash=sha256:6a99e5f91f9a016a304dd929b0966ca464bcfda15177b6fb4a118fc0fb5d9563
-curl-cffi==0.16.3 \
-    --hash=sha256:a875a661e2f9a949be29454880bbb9553307a487c4c08819738298cf5c1622e2 \
-    --hash=sha256:d5a4103f2baa1fcf619ec3101b419827d367044ba106b206228137cc71a5a9c5
+curl-cffi==0.17.0 \
+    --hash=sha256:af0782d5e340b65fd76701630f0284a8f8243d77df5f2637efd09a4b009f4e24 \
+    --hash=sha256:aa91d26234516ddb9eb97310d5fe1705aa6f677f101d57ffdb76d5f75439506e
 defusedxml==0.7.1 \
     --hash=sha256:a352e7e428770286cc899e2542b6cdaedb2b4953ff269a210103ec58f6198a61
 dnspython==2.9.2 \
@@ -92,13 +94,13 @@ markdown==3.11.4 \
     --hash=sha256:2e30b19cead1968f391206e184ca67dfe6805c2eb8f383fb07b4dc90f8288075
 mccabe==0.7.0 \
     --hash=sha256:6c2d30ab6be0e4a46919781807b4f0d834ebdd6c6e3dca0bda5a15f863427b6e
-mcp==2.2.0 \
-    --hash=sha256:bde982589473a060ae145e3406e9a5333fe538c97229ba841f5a7f92be004f81
-mcp-types==2.2.0 \
-    --hash=sha256:ea476b73ee86709ab5abc9452385ed36cc05907e582355622e294595c9a04f13
-numpy==2.5.0 \
-    --hash=sha256:3893adc2dc7c0412ba76777db55a049215d99c9aa3113003be8f49f4f1290ab9 \
-    --hash=sha256:750fb097caf26fa878746d9d119f6f9da12dedcbff1eea966c3e3447647c4a9e
+mcp==2.3.0 \
+    --hash=sha256:dd0c44c089d16453e8ae31a3877a0054d7a2314caaa81f5e0541b9b1734b2377
+mcp-types==2.3.0 \
+    --hash=sha256:968efdbdaedfab06adae40d378a34395f1090c5921d4be3c9cde283aaf76d91d
+numpy==2.5.5 \
+    --hash=sha256:824025655df929268bfe6b47ed91a00d14209a6f760847cf150be446829e1ce4 \
+    --hash=sha256:ae2b8285d0b4eed24739c3ca9ec0fa424a0247489c01e1d5fe2815a599e11d33
 opentelemetry-api==1.45.2 \
     --hash=sha256:2cbd737377e710ee740d261c94e93fa0f08e6d037c18f17513cc0a2d94479a34
 packaging==26.3 \
@@ -128,10 +130,10 @@ pygments==2.21.0 \
     --hash=sha256:2363c69b61c4a97c838da3b130dcd6468f4848992b21a82f2a63ec34377137d9
 pyjwt==2.15.0 \
     --hash=sha256:7a3742debf6b879e912dbb9819ceec1594be812452b78c5f2e2dfc56564954f8
-pyopenssl==26.4.0 \
-    --hash=sha256:f0eb0cb2d581d3ad2b9c489468485e7f2ab6727d08401bcf9d824c3caddf3c1c
-pytest==9.1.1 \
-    --hash=sha256:37a86b45efb9a47a61a36449063e8e18d0cab3161329fc099eb21783169c4f0c
+pyopenssl==26.5.1 \
+    --hash=sha256:4bac4bdf7c4a8004318afbf6291b0a67da0ac5c83c70a277215cd7a846f5df1c
+pytest==9.2.0 \
+    --hash=sha256:07acdcf88ec174f907dc01af70bf52d49b014bbab03faeeade31c96b18c2e588
 pytest-timeout==2.4.0 \
     --hash=sha256:c42667e5cdadb151aeb5b26d114aff6bdf5a907f176a007a30b940d3d865b5c2
 pytest-xdist==3.8.0 \
@@ -160,8 +162,8 @@ tinycss2==1.5.1 \
     --hash=sha256:3415ba0f5839c062696996998176c4a3751d18b7edaaeeb658c9ce21ec150661
 truststore==0.10.4 \
     --hash=sha256:adaeaecf1cbb5f4de3b1959b42d41f6fab57b2b1666adb59e89cb0b53361d981
-typing-extensions==4.15.0 \
-    --hash=sha256:f0fa19c6845758ab08074a0cfa8b7aecb71c999ca73d62883bc25cc018c4e548
+typing-extensions==4.16.0 \
+    --hash=sha256:481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8
 typing-inspection==0.4.2 \
     --hash=sha256:4ed1cacbdc298c220f1bd249ed5287caa16f34d44ef4e9c3d0cbad5b521545e7
 uvicorn==0.49.0 \
