@@ -1009,9 +1009,11 @@ class JobTests(ProcTestCase):
 
     def test_sigkill_needs_force_and_only_the_verified_group_is_hit(self):
         bystander = self.decoy("tokbystander")
-        cli("run", "stubborn", "--", "sh", "-c", 'trap "" TERM; while :; do sleep 1; done', env=self.env)
+        ready = os.path.join(self.tmp, "stubborn-ready")
+        cli("run", "stubborn", "--", "sh", "-c", f'trap "" TERM; : > {ready}; while :; do sleep 1; done', env=self.env)
         rec = ap.read_record("stubborn", self.jobs)
-        self.until(lambda: len(ap.group_members(ap.snapshot(), rec.pgid, rec.sid)) >= 2)
+        # Under load the TERM trap is installed late: until the file exists a SIGTERM still kills the shell.
+        self.until(lambda: os.path.exists(ready) and len(ap.group_members(ap.snapshot(), rec.pgid, rec.sid)) >= 2)
         soft = cli("stop", "stubborn", "--grace", "0.5", env=self.env)
         self.assertEqual(soft.returncode, 1)
         self.assertIn("--force", soft.stdout)
@@ -1510,7 +1512,9 @@ class KillPidTests(ProcTestCase):
         self.assertEqual(caught.exception.code, 2)
 
     def test_term_ignoring_pid_needs_force_for_sigkill_and_start_time_is_rechecked(self):
-        proc = self.spawn('trap "" TERM; while :; do sleep 1; done')
+        ready = os.path.join(self.tmp, "term-ignorer-ready")
+        proc = self.spawn(f'trap "" TERM; : > {ready}; while :; do sleep 1; done')
+        self.until(lambda: os.path.exists(ready))  # under load the trap is installed late; until then TERM would kill it
         info = ap.read_proc(proc.pid)
         out = io.StringIO()
         self.assertEqual(ap.kill_pid(proc.pid, start_ticks=info.start_ticks, grace=0.5, out=out, directory=self.jobs), 1)
