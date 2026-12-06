@@ -68,10 +68,10 @@ that adds, removes or changes the way the relay uses an external program, or bum
 | Release builds | `cargo`, `cargo-deb`, `cargo-generate-rpm`, `innoextract` | building the packages and checking the Windows installer's contents |
 
 ## Discovery functions (launches whose program name is a variable)
-`find_pat_binary` (`winlink.rs`), `find_direwolf_binary` (`direwolf.rs`), `find_mercury_binary` (`mercury.rs`) and
-`find_ardopcf_binary` (`ardop.rs`) each locate one managed, pinned program from the first table and nothing else; the
-relay starts that path with `Command::new(<variable>)`. The enforcement linter requires all four to exist and to be
-named here, so a new discovery function (or a rename) is a change to this ADR.
+The relay has no discovery function now: it used to locate Pat, Direwolf, Mercury and ardopcf with `find_pat_binary`, `find_direwolf_binary`,
+`find_mercury_binary` and `find_ardopcf_binary`, and removed all four when its own native modems replaced those programs. A new
+launch whose program name is a variable and is found by a function is added to `DISCOVERY_FUNCTIONS` in
+`check_external_programs_documented.py` and named here, so such a function (or a rename) is a change to this ADR.
 
 The device worker (`device_worker_launch.rs`) is the one launch whose program is not ours to pin: the operator names it in
 `HAMS_LOCAL_RELAY_DEVICE_WORKER_COMMAND` (unset means nothing starts), so the file is in `DYNAMIC_LAUNCH_FILES`.

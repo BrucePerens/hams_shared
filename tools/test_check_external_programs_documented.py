@@ -45,6 +45,12 @@ ADR = """# ADR
 `find_pat_binary` `find_direwolf_binary` `find_mercury_binary` `find_ardopcf_binary`
 """
 
+DISCOVERY = {
+    "find_pat_binary": "src/winlink.rs",
+    "find_direwolf_binary": "src/direwolf.rs",
+    "find_mercury_binary": "src/mercury.rs",
+    "find_ardopcf_binary": "src/ardop.rs",
+}
 WATCH = {"pat": {"repo": "la5nta/pat", "mode": "release", "pinned": "v1"}}
 
 
@@ -216,7 +222,11 @@ class TreeTests(unittest.TestCase):
         _write(self.adr, adr)
         _write(self.watch, json.dumps({**WATCH, "direwolf": {"repo": "wb2osz/direwolf", "mode": "branch", "pinned": "x"}}))
         self.relay = os.path.join(self.root, "daemons", "hams_local_relay")
-        for func, rel in cepd.DISCOVERY_FUNCTIONS.items():
+        # The product has no discovery function now; the checker is exercised with the four it used to have.
+        patcher = unittest.mock.patch.dict(cepd.DISCOVERY_FUNCTIONS, DISCOVERY)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        for func, rel in DISCOVERY.items():
             _write(os.path.join(self.relay, rel), f"pub fn {func}() {{}}\n")
 
     def test_clean_tree_has_no_findings(self):
