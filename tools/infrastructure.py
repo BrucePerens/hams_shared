@@ -1114,10 +1114,6 @@ SHARED_ODOO_ACCOUNT_UNITS = {
         "Writes /opt/hams/etc/keys today, so a family account cannot hold it until its key-directory write access is removed; "
         "its own phase, the pgbackrest sidecar (ADR-0103) already took the root part (plan section 13)."
     ),
-    "code.review.sweep.service": (
-        "Writes into a repository checkout (/opt/hams/hams_com/docs/code_review_reports) that does not exist on hams1; "
-        "opt-in, linked but never enabled in production, so there is no live exposure to close first (plan section 13)."
-    ),
     # The key bootstrapper writes every daemon's key file, so it runs as the account that owns
     # them (odoo); it stays on this list in the final state too (the plan's Phase 5).
     "hams.daemon.keys.service": (
@@ -1609,6 +1605,12 @@ FAMILY_ACCOUNT_UNITS = {
         "user": "hamsd_club_search",
         "environment_files": frozenset({"common.env"}),
         "no_state": True,
+    },
+    # The code review sweep (opt-in, paid Gemini calls, never enabled on hams1): reads source from a checkout and writes its reports
+    # to /opt/hams/spool/code_review (CODE_REVIEW_REPORT_DIR); the Gemini key comes from an Odoo parameter through the unit's own Odoo key, not from the environment.
+    "code.review.sweep.service": {
+        "user": "hamsd_code_review",
+        "environment_files": frozenset({"common.env"}),
     },
     "ses.inbound.mail.ingest.service": {
         "user": "hamsd_mail_ingest",
@@ -2276,6 +2278,18 @@ MANIFEST = {
             "environments": ["prod", "test"],
         },
         {
+            # daemons/code_review_sweep: the Gemini code review (opt-in unit, spends real money per run, sends source batches to a third party). One key
+            # (code_review_sweep_service_internal.key), one account. odoo joins this group for the key hand-off (chgrp, never chown). Not in hams_com: the traversal group plus the ACL entries on the directories it passes through are all it has.
+            "user": "hamsd_code_review",
+            "group": "hamsd_code_review",
+            "home": "/nonexistent",
+            "shell": "/usr/sbin/nologin",
+            "add_to_users": ["odoo"],
+            "member_of": ["hams_traverse"],
+            "not_member_of": ["hams_com"],
+            "environments": ["prod", "test"],
+        },
+        {
             # daemons/ses_inbound_mail_ingest: the inbound mail reader. It holds AWS credentials (aws.env, read by systemd, which the account itself
             # never opens), so it has its own account and key (mail_ingest_service_internal.key). odoo joins this group for the key hand-off (chgrp, never chown). Not in hams_com: the traversal group plus the ACL entries on the directories it passes through are all it has.
             "user": "hamsd_mail_ingest",
@@ -2837,6 +2851,24 @@ MANIFEST = {
             # the keys in it, 0750 (Bruce, NIGHT_PLAN 226); see the ncvec_sync entry above for the full reasoning.
             "path": "/opt/hams/etc/keys/club_search",
             "owner": "odoo:hamsd_club_search",
+            "provision_mode": "750",
+            "runtime_mount": "rw",
+            "environments": ["prod", "test"],
+        },
+        {
+            # code.review.sweep's report directory (CODE_REVIEW_REPORT_DIR): owned by its own account, 0750 so odoo, in its group, can read and not write.
+            "path": "/opt/hams/spool/code_review",
+            "owner": "hamsd_code_review:hamsd_code_review",
+            "provision_mode": "750",
+            "recursive_owner": True,
+            "runtime_mount": "rw",
+            "environments": ["prod", "test"],
+        },
+        {
+            # Key directory of the code_review_sweep family (hamsd_code_review): owned by odoo, group = the one account that consumes
+            # the keys in it, 0750 (Bruce, NIGHT_PLAN 226); see the ncvec_sync entry above for the full reasoning.
+            "path": "/opt/hams/etc/keys/code_review",
+            "owner": "odoo:hamsd_code_review",
             "provision_mode": "750",
             "runtime_mount": "rw",
             "environments": ["prod", "test"],
@@ -8609,17 +8641,33 @@ PrivateDevices=true
 NoNewPrivileges=true
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 CapabilityBoundingSet=
-ReadWritePaths=-/opt/hams/hams_com/docs/code_review_reports
+ReadWritePaths=/opt/hams/spool/code_review
+# Its own account (hamsd_code_review), DAEMON_OS_ISOLATION_PLAN.md section 13. Code audit 2026-12-06 (daemons/code_review_sweep/main.py): it reads
+# ODOO_URL and DB_NAME (common.env, read by systemd as root) and its own Odoo key; the Gemini key is an Odoo parameter, so it needs neither core.env,
+# db.env nor odoo.env. It runs git in the checkout and writes its reports to its own spool directory only (CODE_REVIEW_REPORT_DIR); it reads no other process.
+ProtectProc=invisible
+ProcSubset=pid
+UMask=0027
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+SystemCallArchitectures=native
 Type=oneshot
-User=odoo
+User=hamsd_code_review
+Group=hamsd_code_review
 WorkingDirectory=/opt/hams/daemons/code_review_sweep
 
-EnvironmentFile=-/opt/hams/etc/core.env
-EnvironmentFile=-/opt/hams/etc/db.env
-EnvironmentFile=-/opt/hams/etc/odoo.env
+EnvironmentFile=/opt/hams/etc/common.env
 Environment="ODOO_USER=code_review_sweep_service_internal"
-Environment="ODOO_KEY_FILE=/opt/hams/etc/keys/code_review_sweep_service_internal.key"
+Environment="ODOO_KEY_FILE=/opt/hams/etc/keys/code_review/code_review_sweep_service_internal.key"
 Environment="PYTHONPATH=/opt/hams/daemons"
+Environment="CODE_REVIEW_REPORT_DIR=/opt/hams/spool/code_review"
 # CODE_REVIEW_REPO_ROOT: the live box's real checkout path hasn't been
 # confirmed yet -- set this to wherever hams_com/ and hams_open/ actually
 # live as siblings before this unit is ever enabled. Left unset here
