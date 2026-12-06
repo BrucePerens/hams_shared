@@ -964,6 +964,20 @@ class JobTests(ProcTestCase):
         self.assertEqual(cli("run", "dup", "--", "true", env=self.env).returncode, 0)
         self.assertEqual(cli("wait", "--job", "dup", "--timeout", "30", env=self.env).returncode, 0)
 
+    def test_reusing_a_finished_name_from_another_directory_keeps_the_earlier_log(self):
+        other = os.path.join(self.tmp, "other")
+        os.makedirs(other)
+        self.assertEqual(cli("run", "shared", "--cwd", other, "--", "sh", "-c", "echo first", env=self.env).returncode, 0)
+        self.assertEqual(cli("wait", "--job", "shared", "--timeout", "30", env=self.env).returncode, 0)
+        first = ap.read_record("shared", self.jobs)
+        self.assertEqual(cli("run", "shared", "--", "sh", "-c", "echo second", env=self.env).returncode, 0)
+        self.assertEqual(cli("wait", "--job", "shared", "--timeout", "30", env=self.env).returncode, 0)
+        kept = os.path.join(self.jobs, "shared.%d.log" % first.started_at)
+        with open(kept) as handle:
+            self.assertEqual(handle.read().strip(), "first")
+        with open(os.path.join(self.jobs, "shared.log")) as handle:
+            self.assertEqual(handle.read().strip(), "second")
+
     def test_a_stray_file_in_the_jobs_directory_does_not_break_listing(self):
         with open(os.path.join(self.jobs, ".stray.json"), "w") as handle:
             handle.write("{}")
