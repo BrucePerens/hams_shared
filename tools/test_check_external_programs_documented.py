@@ -201,7 +201,7 @@ class WatchTests(unittest.TestCase):
         with open(os.path.join(HERE, "dependency_watch.json"), encoding="utf-8") as f:
             watch = json.load(f)
         self.assertEqual(cepd.watch_findings(adr_text, watch), [])
-        for name in ("direwolf", "ka9q-radio"):
+        for name in ("mercury", "ka9q-radio"):
             self.assertIn(name, watch)
 
 

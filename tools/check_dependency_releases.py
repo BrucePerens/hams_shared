@@ -5,8 +5,8 @@
 Dependency release watch
 -------------------------------------------------------------------------------------------
 Reads hams_shared/tools/dependency_watch.json -- the codebase's own list of external,
-non-package-manager dependencies it tracks a pinned version or commit of (ardopcf, mercury,
-pat, hamlib, plus the three entries already in binary_manifest.json) -- and checks each one
+non-package-manager dependencies it tracks a pinned version or commit of (mercury, as a test oracle only,
+plus the three entries already in binary_manifest.json) -- and checks each one
 against its real upstream GitHub repo: 'release' mode compares against the latest published
 release tag, 'branch' mode compares against the tracked branch's current HEAD commit.
 
