@@ -2775,6 +2775,12 @@ def main():
             inputs=((console_crate,), None),
         )
 
+    # 51d. console node tests -- the console's pure-module tests (daemons/shack_console/console/tests/run_node.mjs), failing on any failed test. Only the
+    # GitHub workflow ran them, so #13787 merged with one failing (the activation note missing from the inline-alert allowlist). Never cached: some read repo files.
+    console_node_runner = os.path.join(repo_root, "daemons", "shack_console", "console", "tests", "run_node.mjs")
+    if os.path.isfile(console_node_runner):
+        _add("console node tests", ["node", console_node_runner], cacheable=False)
+
     # 52. check_cargo_fmt -- `cargo fmt -- --check` over the same crates step 36 lints. CI runs
     # this check on only one relay leg, which can start hours after a push; on 2026-09-15 three
     # rustfmt-only fix commits followed tested, clippy-clean relay feature commits. Check only,
