@@ -419,12 +419,17 @@ def _clippy_command(crate_dir):
 def _run_clippy(crate_dir):
     lock = os.path.join(crate_dir, "Cargo.lock")
     had_lock = os.path.isfile(lock)
+    env = None
+    if os.path.basename(os.path.normpath(crate_dir)) == "fuzz":
+        # cargo-fuzz builds with `--cfg fuzzing` (code that hides its network loop with #[cfg(not(fuzzing))] needs it to compile at all).
+        env = dict(os.environ, RUSTFLAGS=(os.environ.get("RUSTFLAGS", "") + " --cfg fuzzing").strip())
     try:
         return subprocess.run(
             _clippy_command(crate_dir),
             capture_output=True,
             text=True,
             cwd=crate_dir,
+            env=env,
         )
     finally:
         if not had_lock and os.path.isfile(lock):

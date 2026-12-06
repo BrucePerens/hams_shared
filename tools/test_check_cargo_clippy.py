@@ -659,6 +659,17 @@ class ClippyCommandTests(unittest.TestCase):
                 chk._run_clippy(d)
             self.assertTrue(os.path.exists(os.path.join(d, "Cargo.lock")))
 
+    def test_a_fuzz_crate_is_checked_with_cfg_fuzzing_and_any_other_crate_with_the_environment_as_it_is(self):
+        # Tests [@ANCHOR: tools:check_cargo_clippy_run]
+        with tempfile.TemporaryDirectory() as d:
+            fuzz = os.path.join(d, "relay", "fuzz")
+            os.makedirs(fuzz)
+            with patch.object(chk.subprocess, "run") as run:
+                chk._run_clippy(fuzz)
+                self.assertIn("--cfg fuzzing", run.call_args.kwargs["env"]["RUSTFLAGS"])
+                chk._run_clippy(d)
+                self.assertIsNone(run.call_args.kwargs["env"])
+
 
 if __name__ == "__main__":
     unittest.main()
