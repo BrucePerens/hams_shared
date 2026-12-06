@@ -484,7 +484,7 @@ class PipTests(unittest.TestCase):
 
     # Tests [@ANCHOR: infrastructure:runtime_pip_packages]
     def test_runtime_pip_floors_and_no_cryptography_uninstall(self):
-        for floor in ("aiohttp>=3.14.4", "pillow>=13.0.0", "cryptography>=50.0.2", "pyopenssl>=26.4.0", "lxml-html-clean>=0.4.7", "dnspython>=2.9.2", "soupsieve>=4.0.0"):
+        for floor in ("aiohttp>=3.14.4", "pillow>=13.0.0", "cryptography>=50.0.2", "pyopenssl>=26.4.0", "lxml-html-clean>=0.4.7", "dnspython>=2.9.2", "soupsieve>=4.0.0", "lxml>=6.1.1", "markdown>=3.8.1"):
             self.assertIn(floor, infrastructure.RUNTIME_PIP_PACKAGES)
         with patch.object(pte, "_pip_installed", return_value=lambda n: "aiohttp" not in n), \
                 patch.object(pte.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)):
