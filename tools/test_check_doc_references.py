@@ -84,6 +84,12 @@ class PathTests(unittest.TestCase):
     def test_a_site_style_link_without_extension_finds_the_page(self):
         self.assertEqual(self.tree.check("[o](other)\n"), [])
 
+    def test_a_manual_page_links_pages_by_their_path_from_the_manual_root(self):
+        tree = Tree(self, {"d/manual/instruments/x/overview.md": "# O\n", "d/manual/tools/t.md": "# T\n"})
+        doc = "d/manual/instruments/x/index.md"
+        self.assertEqual(tree.check("[o](instruments/x/overview) [t](tools/t)\n", doc), [])
+        self.assertEqual(tree.check("[g](tools/gone)\n", doc), [("path", "tools/gone")])
+
     def test_paths_inside_code_fences_are_not_checked(self):
         self.assertEqual(self.tree.check("```\ncat tools/gone.py\n```\n"), [])
 

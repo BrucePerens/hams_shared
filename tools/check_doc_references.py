@@ -186,6 +186,12 @@ class Knowledge:
     def logical_dirs(self, doc_dir):
         """The document's directory, and where it sits in the canonical layout (hams_shared is checked out at hams_open/hams_shared)."""
         out = [doc_dir]
+        # a documentation site (bench_mcp's `manual/`) links pages by their path from the site root
+        parts = doc_dir.split(os.sep)
+        for index in range(len(parts) - 1, 0, -1):
+            if parts[index] == "manual" and os.sep.join(parts[: index + 1]) not in out:
+                out.append(os.sep.join(parts[: index + 1]))
+                break
         for root in self.roots:
             if repo_name(root) == "hams_shared" and (doc_dir == root or doc_dir.startswith(root + os.sep)):
                 for other in self.roots:
