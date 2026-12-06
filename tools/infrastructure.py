@@ -15723,6 +15723,10 @@ RUNTIME_PIP_PACKAGES = (
     "pyopenssl>=26.4.0",
     # Odoo html_sanitize on listing/news HTML: Cleaner leaves javascript: in xlink:href and conditional comments (PYSEC-2026-2614, CVE-2026-141555)
     "lxml-html-clean>=0.4.7",
+    # lxml-html-clean 0.4.7 needs lxml 6.1.1 or newer (Debian trixie has 5.4); Odoo 19, the crawlers and the SVG sanitiser run on it (tested 2026-12-06)
+    "lxml>=6.1.1",
+    # knowledge, zero_sudo and ham_satellite render member and staff text: quadratic link parsing before 3.8.1
+    "markdown>=3.8.1",
     # ham_ipv6net ns_answers parses UDP replies from a member-named name server: wire-name decompression CPU DoS (CVE-2026-114605)
     "dnspython>=2.9.2",
     # the crawl/sync daemons select() over untrusted third-party HTML: quadratic/deep-nesting matching (CVE-2026-126190/126192; PYSEC-2026-3071/3072, 4170/4171)
