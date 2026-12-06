@@ -10,10 +10,7 @@ that adds, removes or changes the way the relay uses an external program, or bum
 
 | Program | Role | Platforms | Obtained | Version or pin | Licence | Watched |
 |---|---|---|---|---|---|---|
-| Pat (`la5nta/pat`) | Winlink client | Linux, Windows, macOS (Intel .pkg, also run on Apple silicon under Rosetta 2) | pinned upstream download, SHA-256 checked (the hams.com mirror carries the same three pinned assets via `tools/relay_tool_release_pins.json`) | v1.0.1 | MIT | yes (release) |
-| Mercury (`Rhizomatica/mercury`, branch `mercuryv2`) | HF modem | Windows, macOS, Linux | loopback-patched build `tnc-loopback-v1`, mirrored | commit `9bb58799ef5ea5a8afaadb2441ea4806f14583b9` plus `mercury-loopback-bind.patch` | see source tree | yes (branch) |
-| ardopcf (`pflarue/ardop`, branch `develop`) | ARDOP modem | Windows, macOS, Linux | loopback-patched build `tnc-loopback-v1`, mirrored | commit `c1e11ef514ff0776fea74fb7bf7283909910af38` plus `ardopcf-loopback-bind.patch` | see source tree | yes (branch) |
-| Direwolf (`wb2osz/direwolf`) | packet TNC | Windows, macOS, Linux | loopback-patched build `tnc-loopback-v1`, mirrored | commit `eda1383f5fa9d8ba3cb27f99db1d2c79494404c9` plus `direwolf-loopback-bind.patch` | GPL-2.0+ | yes (branch `master`) |
+| Mercury (`Rhizomatica/mercury`, branch `mercuryv2`) | test oracle only, never built, shipped or downloaded by the relay | none | not obtained by the product | commit `2433fa0d2141af4671b5b0d0391566667720c1c5` (v1.9.27) | see source tree | yes (branch) |
 | ka9q-radio `radiod` (`ka9q/ka9q-radio`) | SDR (software-defined radio) front end of the shared receiver | Linux (Pi, servers) | installed by the operator at `/usr/local/sbin/radiod`; the relay ships `hams-radiod@.service` and an install script only | reviewed and fuzzed at commit `8c50dbbe9958c59a24e392fa1785501350e833f9` | GPL-3.0 | yes (branch `main`; held, see `dependency_watch.json`) |
 | `rtl_tcp` (osmocom rtl-sdr) | RTL-SDR (a low-cost USB software-defined radio receiver) IQ source for the shared receiver | Linux | installed by the operator from the distribution `rtl-sdr` package; the relay only starts it | distribution package | GPL-2.0+ | no |
 | `rigctl` / `rigctld` (Hamlib) | radio capability dump; network rig control in tests | all | with Hamlib | Debian 13 package 4.6.2-1; Windows static 4.7.2 | LGPL-2.1+ | yes (4.7.2) |
@@ -23,7 +20,6 @@ that adds, removes or changes the way the relay uses an external program, or bum
 | Library | Used by | Version or pin | Licence | Watched |
 |---|---|---|---|---|
 | Hamlib | the relay (`libhamlib`, a package dependency on Linux; static in Windows builds) and the TNC builds | Linux packages `libhamlib4t64`/`libhamlib4`; static 4.7.2, source SHA-256 `ae1fcf2dbc80ea0786ea8f047b09399c3f7737d1930442f61a031708ed33e88f` | LGPL-2.1+ | yes (4.7.2) |
-| PortAudio | macOS Direwolf, static | v19.7.0 (`pa_stable_v190700_20210406.tgz`, SHA-256 `47efbf42c77c19a05d22e627d42873e991ec0c1357219c0d74ce6a2948cb2def`) | MIT | yes (PortAudio/portaudio, v19.7.0) |
 | hidapi | macOS Mercury and Direwolf, vendored in the Mercury source tree | as in the Mercury commit | BSD/GPL | no |
 | libopus | Opus codec through the `opus` crate | crate 0.4 (vendored Opus build, see `Cargo.toml`) | BSD | via cargo |
 | `hams-modem-packet` | native packet modem (replaces Direwolf when `HAMS_RELAY_PACKET_MODEM=native`); built from this repository and installed beside the relay executable, started by `native_packet_tnc.rs` with the path found next to the relay | ships with the relay | proprietary | no |
