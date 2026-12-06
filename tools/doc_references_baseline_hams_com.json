@@ -123,7 +123,6 @@
  "daemons/hams_local_relay/docs/stories/relay_privileged_broker_client.md|path|hams-relay-broker.service.d/hub.conf",
  "daemons/hams_local_relay/docs/stories/relay_secret_protection_and_new_machines.md|path|dir/hardware_changed.json",
  "daemons/hams_local_relay/docs/stories/relay_shared_receiver_gateway.md|path|docs/ka9q-radio-3.md",
- "daemons/hams_local_relay/docs/stories/relay_winlink_sending.md|path|winlink_pat_config/config.json",
  "daemons/hams_local_relay/docs/stories/satellite_doppler_and_settings.md|path|dir/satellite_settings.json",
  "daemons/hams_local_relay/rade_c/README.md|path|loss.py",
  "daemons/hams_local_relay/rade_c/RadeAPIUse.md|function|rade_nin_max()",
