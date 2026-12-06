@@ -1312,6 +1312,17 @@ class SlotFilesAndKillTests(unittest.TestCase):
             self.assertEqual(extractor.display_path, os.path.join(tmp, "filtered_test.txt"))
             self.assertEqual(extractor.progress_path, os.path.join(tmp, "tmp", "test_progress.txt"))
 
+    def test_finishing_counts_the_last_test_and_marks_the_progress_file_finished(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"HOME": tmp}):
+            os.environ.pop("HAMS_REAL_LOG_DIRECTORY", None)
+            extractor = _test_runner.FailureExtractor(tmp, disable_atexit=True)
+            extractor.set_context("Starting test_a")
+            extractor.set_context("Starting test_b")
+            extractor.finish_progress()
+            with open(extractor.progress_path) as handle:
+                text = handle.read()
+            self.assertEqual(text, "Currently Running: finished\nPassed: 2\nFailed: 0\n")
+
     def test_a_higher_slot_writes_files_of_its_own(self):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"HOME": tmp}):
             os.environ.pop("HAMS_REAL_LOG_DIRECTORY", None)
