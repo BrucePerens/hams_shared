@@ -70,6 +70,16 @@ class StagedFilesTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn(elsewhere, result.stderr)
 
+    def test_the_iturhfprop_ionospheric_tables_may_exceed_the_limit_only_at_their_path(self):
+        allowed = "engines/iturhfprop/P372/Data/ionos07.bin"
+        _write(os.path.join(self.repo, allowed), b"x" * (5 * 1024 * 1024 + 1))
+        _git(self.repo, "add", allowed)
+        self.assertEqual(self._check().returncode, 0)
+        elsewhere = "engines/iturhfprop/P372/Data/ionos13.bin"
+        _write(os.path.join(self.repo, elsewhere), b"x" * (5 * 1024 * 1024 + 1))
+        _git(self.repo, "add", elsewhere)
+        self.assertEqual(self._check().returncode, 1)
+
     def test_a_file_under_a_target_directory_is_refused_at_any_depth(self):
         _write(os.path.join(self.repo, "daemons/x/target/debug/app"), b"y")
         _git(self.repo, "add", "-f", "daemons/x/target/debug/app")

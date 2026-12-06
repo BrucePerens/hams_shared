@@ -24,8 +24,12 @@ BUILD_DIRECTORIES = ("target",)
 # Exact paths allowed over MAX_BYTES. The pinned Opus source archive (5.3 MB, GitHub's zip of commit 940d4e5, the bytes
 # rade_c/cmake/BuildOpus.cmake checks by SHA-256) is committed so relay builds need no download: Bruce, 2026-11-07, so
 # cloud sessions (whose GitHub gate refuses archives) can build the relay.
+# The twelve monthly ionospheric parameter tables (10.7 MB each, upstream binaries with no text form) that ITURHFProp needs
+# at run time, vendored byte for byte from the ITU-R SG3 repository with Bruce's approval of 2026-12-05
+# (engines/README.md in hams_open).
 LARGE_FILES_ALLOWED = frozenset({
     "daemons/hams_local_relay/rade_c/third_party/opus-940d4e5af64351ca8ba8390df3f555484c567fbb.zip",
+    *(f"engines/iturhfprop/P372/Data/ionos{month:02d}.bin" for month in range(1, 13)),
 })
 
 
