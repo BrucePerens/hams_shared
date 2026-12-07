@@ -12,15 +12,15 @@ warm directory it is the crates of the checkout only.
   Registry dependencies are keyed by version and features, not by checkout, so every worktree reuses them; only the
   workspace's own crates (whose unit hash contains the path) are rebuilt in a new worktree.
 * **One directory per lint slot (2026-11-08).** A machine with several lint slots (`lint_slots` in `lint_machines.json`; the dev box has 4) keeps one directory per slot: slot 1 as above, slot K above 1 as
-  `<repo>-<toolchain>-sK`, so runs side by side never wait for one another's exclusive lock on one directory nor build in the same one. Each is pruned to the same `cargo_gb` budget (the 14-day unused rule
-  applies per directory); with 4 slots, 2 repositories and one toolchain that is at most 8 directories of `cargo_gb` (25 GB on the dev box). `lint_remote.py caches` and `run_linters.py --lint-caches show` list them all.
+  `<repo>-<toolchain>-sK`, so runs side by side never wait for one another's exclusive lock on one directory nor build in the same one. `cargo_gb` is one budget for the whole tree (the 14-day unused rule
+  applies per directory); at run start other directories go first, least recently used first, never one whose lock is held. `lint_remote.py caches` and `run_linters.py --lint-caches show` list them all.
 * **Incremental compilation is off** (`CARGO_INCREMENTAL=0`) for these builds. Measured on the old shared directory
   (`~/.cache/hams-cargo-target-lint`, 2026-11-03): **31 GB, of which `incremental/` 26 GB** (1,448 sessions, one per
   worktree path, never reused), dependencies 4 GB, build scripts 2.5 GB.
 * **Lock.** `<dir>.lock` (beside the directory) is held exclusively for prune + all builds of the step, so a prune
   never runs under a live build. Cargo's own lock on the directory protects every other cargo command.
-* **Budget, enforced before every build** (`lint_cache.prepare_cargo_target`): if the directory is over `cargo_gb`, or
-  the filesystem has less than `free_floor_gb` free, prune; if that is not enough, the directory is cleared and the
+* **Budget, enforced before every build** (`lint_cache.prepare_cargo_target`): if the whole `hams-lint-cargo` tree is over `cargo_gb`, or
+  the filesystem has less than `free_floor_gb` free, other directories are removed first (least recently used first; only those whose lock `flock -n` takes at once), then this one is pruned to what is left of the budget; if that is not enough, the directory is cleared and the
   build is cold. A run never fails for lack of space. Pruning removes incremental sessions first, then whole
   compilation units (every `deps/`, `.fingerprint/`, `build/` file of one unit hash together), least recently used
   first (max of atime and mtime), until the directory is at 80 % of the budget. A directory whose repository or
@@ -48,9 +48,9 @@ and `/dev/shm/hams-ram-usage.json` carries the same numbers (`ram_dirs.py usage`
 
 ### Budgets
 
-| Machine | `cargo_gb` (each directory) | `free_floor_gb` | `results_mb` | Why |
+| Machine | `cargo_gb` (whole tree) | `free_floor_gb` | `results_mb` | Why |
 |---|---|---|---|---|
-| devbox | 25 | 30 | 200 | /home is 88 % full |
+| devbox | 60 | 60 | 200 | /home is about 800 GB with 70 to 110 GB free. 2026-12-07: the tree reached 93 GB (one slot 55 GB) and free space fell to 37 GB, starving `ready_pr.py` and `new_agent_worktree.py`, which refuse below 60 GB; the floor now matches them, and 60 GB for the whole tree leaves room for the six slots' warm directories |
 | mac1-vm | 12 | 10 | 100 | 99 GB VM disk with 17 GB free (2026-11-03), hosts the production FCC (US Federal Communications Commission) sync. The floor was 20: with 17 GB free every run was below it, pruned the directory to nothing and built cold (`lint cache: ... cleared the directory`), so the runner never had a warm Cargo directory. Two directories (hams_com 4.5 GB, hams_open 3.6 GB on arm64) leave about 9 GB for the VM, more than the sync needs |
 | bruce-yoga | 40 | 20 | 200 | 192 GB disk, 143 GB free |
 

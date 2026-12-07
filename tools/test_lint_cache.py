@@ -130,6 +130,78 @@ class RamCargoBaseTest(unittest.TestCase):
         self.assertTrue(os.path.isdir(legacy), "a 31 GB legacy directory must not be renamed into RAM")
 
 
+class TreeBudgetTest(unittest.TestCase):
+    """cargo_gb covers the whole hams-lint-cargo tree: other directories go first, least recently used first, never a locked one."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.base = os.path.join(self._tmp.name, "hams-lint-cargo")
+        self.free = 10 ** 15  # fake free-space function: plenty unless a test lowers it
+        patcher = unittest.mock.patch.object(lint_cache, "free_bytes", lambda _path: self.free)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def make(self, name, size, age):
+        path = os.path.join(self.base, name)
+        os.makedirs(path)
+        with open(os.path.join(path, "blob"), "wb") as handle:
+            handle.write(b"x" * size)
+        stamp = os.path.join(path, ".last_used")
+        open(stamp, "w").close()
+        when = time.time() - age
+        os.utime(stamp, (when, when))
+        return path
+
+    def prepare(self, own, budget_bytes, floor_bytes=0):
+        budget = {"cargo_gb": budget_bytes / lint_cache.GB, "free_floor_gb": floor_bytes / lint_cache.GB, "results_mb": 1}
+        return lint_cache.prepare_cargo_target(own, budget=budget, environ={})
+
+    def test_removes_least_recently_used_other_directories_first(self):
+        own = self.make("own", 1000, 0)
+        old = self.make("old", 3000, 5000)
+        mid = self.make("mid", 3000, 3000)
+        new = self.make("new", 3000, 10)
+        self.prepare(own, 8000)  # 10 kB in the tree: old goes (7 kB), then it fits
+        self.assertFalse(os.path.exists(old))
+        self.assertTrue(all(os.path.exists(p) for p in (mid, new, own)))
+
+    def test_floor_alone_removes_others(self):
+        own = self.make("own", 1000, 0)
+        old = self.make("old", 3000, 5000)
+        new = self.make("new", 3000, 10)
+        self.free = 100
+        self.prepare(own, 10 ** 6, floor_bytes=2000)  # under the floor: old frees 3 kB, enough
+        self.assertFalse(os.path.exists(old))
+        self.assertTrue(os.path.exists(new))
+
+    def test_locked_directory_is_never_removed(self):
+        own = self.make("own", 1000, 0)
+        busy = self.make("busy", 3000, 9000)  # the oldest, but a build holds it
+        old = self.make("old", 3000, 5000)
+        with lint_cache.locked(busy, wait=False) as held:
+            self.assertTrue(held)
+            self.prepare(own, 5000)
+        self.assertTrue(os.path.exists(busy))
+        self.assertFalse(os.path.exists(old))
+
+    def test_own_directory_survives_when_others_suffice(self):
+        own = self.make("own", 1000, 100000)  # the very oldest, still the run's own
+        old = self.make("old", 3000, 5000)
+        self.make("new", 3000, 10)
+        self.prepare(own, 5000)
+        self.assertFalse(os.path.exists(old))
+        self.assertEqual(lint_cache.dir_bytes(own), 1000)
+
+    def test_own_directory_is_pruned_to_what_the_locked_others_leave(self):
+        own = self.make("own", 4000, 0)
+        busy = self.make("busy", 3000, 9000)
+        with lint_cache.locked(busy, wait=False):
+            lines = self.prepare(own, 5000)  # 2 kB left for the own directory; nothing prunable in it: cleared
+        self.assertTrue(os.path.exists(busy))
+        self.assertTrue(any("cleared the directory" in line for line in lines))
+
+
 class CargoBudgetTest(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
@@ -509,7 +581,7 @@ class BudgetTableTest(unittest.TestCase):
 
     def test_nan_and_negative_overrides_are_ignored(self):
         got = lint_cache.budgets({"HAMS_LINT_MACHINE": "devbox", "HAMS_LINT_CARGO_GB": "nan", "HAMS_LINT_FREE_FLOOR_GB": "-5"})
-        self.assertEqual((got["cargo_gb"], got["free_floor_gb"]), (25, 30))  # the devbox row of lint_machines.json
+        self.assertEqual((got["cargo_gb"], got["free_floor_gb"]), (60, 60))  # the devbox row of lint_machines.json
 
     def test_shipped_inventory_has_a_budget_for_every_runner(self):
         with open(lint_cache.MACHINES_FILE, encoding="utf-8") as handle:

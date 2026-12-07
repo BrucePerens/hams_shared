@@ -8,7 +8,7 @@ the slow Python scanners re-parse files that did not change. Both are cached out
 shared by every worktree on the machine, and capped so they cannot fill the disk.
 
 CARGO TARGET DIRECTORIES
-  * ONE directory per repository and toolchain per machine: `<cache>/hams-lint-cargo/<repo>-<rustc>`.
+  * ONE directory per repository, toolchain and lint slot: `<cache>/hams-lint-cargo/<repo>-<rustc>`.
     Never per worktree or per branch: registry dependencies are keyed by version and features, not by
     the checkout, so every worktree reuses them. (Only the workspace's own crates, whose unit hash
     contains their path, are rebuilt in a new worktree.)
@@ -19,9 +19,12 @@ CARGO TARGET DIRECTORIES
     exclusively for the whole of prune + build. Cargo has its own lock on the directory, so two builds
     never corrupt it either way; this one also guarantees that a prune never runs under a live build.
   * BUDGET, per machine, from `cache_budgets` in lint_machines.json (the machine name is
-    HAMS_LINT_MACHINE, `devbox` when unset): `cargo_gb` is the cap of one directory, `free_floor_gb`
-    the free space the filesystem must keep. Enforced BEFORE every build by `prepare_cargo_target`:
-    over budget or under the floor, prune; if that is not enough, clear the directory and build cold.
+    HAMS_LINT_MACHINE, `devbox` when unset): `cargo_gb` is the cap of the WHOLE `hams-lint-cargo` tree
+    (every repository, toolchain and lint slot together), `free_floor_gb` the free space the filesystem must keep. Enforced
+    BEFORE every build by `prepare_cargo_target`: tree over budget or disk under the floor, first remove OTHER directories,
+    least recently used first, only ones whose lock `flock -n` takes at once (a locked directory belongs to a live build and is
+    never touched); then prune the run's own directory to what is left of the budget; if that is not enough, clear it and build
+    cold. Not checked mid-run: a build can still grow past the budget until the next run starts.
     It never fails the run for lack of space.
   * PRUNING is least-recently-used by whole compilation unit. A unit is every file that carries one
     16-hex-digit cargo unit hash within a profile directory (`deps/`, `.fingerprint/`, `build/`,
@@ -459,6 +462,45 @@ def drop_unused_dirs(base, keep, days=UNUSED_DAYS, now=None):
     return gone
 
 
+def _last_used(full):
+    stamp = os.path.join(full, ".last_used")
+    try:
+        return os.stat(stamp if os.path.exists(stamp) else full).st_mtime
+    except OSError:
+        return 0
+
+
+def prune_other_dirs(base, keep, max_bytes, floor_bytes, say=None):
+    """Tree-wide budget: `max_bytes` covers every directory of `base`, `floor_bytes` is the free space to keep. While the
+    tree (with `keep`, the run's own directory) is over budget or the disk under the floor, remove OTHER directories, least
+    recently used first, only those whose lock can be taken without waiting (a locked one is never touched).
+    Returns (names removed, bytes the other directories still hold)."""
+    try:
+        names = [n for n in os.listdir(base) if not n.endswith(".lock") and os.path.isdir(os.path.join(base, n))]
+    except OSError:
+        return [], 0
+    sizes = {n: dir_bytes(os.path.join(base, n)) for n in names}
+    own = os.path.basename(keep.rstrip(os.sep))
+    free = free_bytes(base)
+    gone = []
+    for name in sorted((n for n in names if n != own), key=lambda n: _last_used(os.path.join(base, n))):
+        total = sum(sizes.values())
+        if total <= max_bytes and (free is None or free >= floor_bytes):
+            break
+        full = os.path.join(base, name)
+        with locked(full, exclusive=True, wait=False) as held:
+            if not held:
+                continue
+            shutil.rmtree(full, ignore_errors=True)
+            shutil.rmtree(os.path.join(cache_root(), "hams-lint", "work", name), ignore_errors=True)
+        freed = sizes.pop(name)
+        gone.append(name)
+        free = None if free is None else free + freed
+        if say:
+            say(f"lint cache: removed {name} ({freed / GB:.1f} GB, tree over budget or disk under the floor; least recently used first)")
+    return gone, sum(v for n, v in sizes.items() if n != own)
+
+
 # [@ANCHOR: lint_cache:prepare_cargo_target]
 def prepare_cargo_target(target_dir, environ=None, log=None, budget=None):
     """Enforce the budget on `target_dir` before a build. Call while holding `locked(target_dir)`. Returns the log
@@ -501,9 +543,13 @@ def _prepare_cargo_target(target_dir, environ=None, log=None, budget=None):
     max_bytes = int(budget["cargo_gb"] * GB)
     floor_gb = ram_dirs.policy(environ).min_free_gb if in_ram(target_dir, environ) else budget["free_floor_gb"]  # RAM: its own minimum
     floor = int(floor_gb * GB)
+    if not in_ram(target_dir, environ):  # RAM has its own tree budget (ram_dirs.prune_lint_cache)
+        # The budget covers the whole tree, the run's own directory included: take other directories out first.
+        _gone, others = prune_other_dirs(os.path.dirname(target_dir), target_dir, max_bytes, floor, say=say)
+        max_bytes = max(0, max_bytes - others)  # what is left of the tree budget for this directory
     size = dir_bytes(target_dir)
     free = free_bytes(target_dir)
-    say(f"lint cache: cargo target {target_dir} {size / GB:.1f} GB of {budget['cargo_gb']:g} GB budget, {(free or 0) / GB:.0f} GB free (floor {floor_gb:g} GB)")
+    say(f"lint cache: cargo target {target_dir} {size / GB:.1f} GB of {max_bytes / GB:.1f} GB left of {budget['cargo_gb']:g} GB (tree), {(free or 0) / GB:.0f} GB free (floor {floor_gb:g} GB)")
     low_space = free is not None and free < floor
     if size > max_bytes or low_space:
         goal = max_bytes
@@ -1002,7 +1048,7 @@ def _prune_results_dirs(base, keep, days=UNUSED_DAYS):
 def show_lines(environ=None):
     environ = os.environ if environ is None else environ
     b = budgets(environ)
-    lines = [f"machine {machine_name(environ)}: cargo budget {b['cargo_gb']:g} GB per directory, free floor {b['free_floor_gb']:g} GB, results {b['results_mb']:g} MB"]
+    lines = [f"machine {machine_name(environ)}: cargo budget {b['cargo_gb']:g} GB for the whole tree, free floor {b['free_floor_gb']:g} GB, results {b['results_mb']:g} MB"]
     for base in cargo_bases(environ):
         if os.path.isdir(base):
             for name in sorted(os.listdir(base)):
