@@ -42,6 +42,7 @@ SUBPROCESS_TIMEOUT = 900
 STEPS_THAT_CANNOT_READ_PYTHON = {
     "check_pip_audit",
     "check_cargo_deny",
+    "check_cargo_test",
     "check_cargo_clippy",
     "check_cargo_fmt",
     "check_rust_function_test_anchors",
