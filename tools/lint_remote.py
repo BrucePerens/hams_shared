@@ -88,7 +88,7 @@ def requirements_for(step_name):
         return {"python3", "flake8"}
     if base == "eslint":
         return {"node", "eslint"}
-    if base in ("check_cargo_clippy", "check_cargo_fmt"):
+    if base in ("check_cargo_clippy", "check_cargo_fmt", "check_cargo_test"):
         return {"cargo", "clippy", "python3"}
     if base == "check_rust_function_test_anchors":
         return {"cargo", "python3"}

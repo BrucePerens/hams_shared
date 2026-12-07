@@ -1,0 +1,89 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+"""
+cargo-test gate
+---------------
+`cargo test` ran on a crate in the lint or the round gate only for the relay's structural subset; the rest ran in CI workflows or nowhere. hams_open's
+bench_mcp had a red `cargo test` on main (fixed by #4019) and relay_broker's conventions test was red too, unnoticed. This step runs `cargo test` on
+the crates in TEST_CRATES (repository-relative paths, in either repository). Under `--changed` only the crates rust_impact selects run, as for
+clippy and fmt.
+
+Not listed, on purpose (add a crate here once it needs no hardware and finishes in minutes):
+  * daemons/hams_local_relay, hams_relay_bridge, shack_console: the relay release gate (relay_release_gate.py) and the "relay structural tests" step.
+  * daemons/hams_data_relay (needs Redis), hams_simulated_band: build-server-daemons.yml.
+  * daemons/ham_digital_modes: its DSP simulations take over 25 minutes in a debug build.
+  * fuzz crates, hams_local_relay/tools/* (audio hardware probes), ham_digital_modes' riscv32 and codegen-check crates: no host tests.
+"""
+
+import os
+import subprocess
+import sys
+
+import check_target
+import rust_impact
+from check_cargo_clippy import _resolve_repo_roots, narrow_to_changed
+
+TEST_CRATES = (
+    "daemons/hams_auth_gateway",
+    "daemons/hams_local_relay/hamsnet",
+    "daemons/hams_modem_vara_recordings",
+    "daemons/lime_vusb",
+    "daemons/loupedeck_ct",
+    "daemons/shack_console/hams_core",
+    "reference/ambe/imbe.rs",
+    "daemons/bench_mcp",
+    "daemons/codec2_3200_capi",
+    "daemons/elad_usb",
+    "daemons/ham_codec2",
+    "daemons/ham_proxy",
+    "daemons/hams_flow_inspect",
+    "daemons/hams_modem_vara",
+    "daemons/hams_net_bcast",
+    "daemons/hams_net_core",
+    "daemons/hams_net_ffi",
+    "daemons/hpsdr",
+    "daemons/radioctl",
+    "daemons/radiod_client",
+    "daemons/relay_broker",
+    "daemons/rsp_open",
+    "daemons/vnwa_open",
+    "daemons/voice_corpus_recorder",
+    "hams_shared/tools/hams_lint",
+    "hams_shared/tools/rust_function_scan",
+)
+
+
+def test_command(crate_dir):
+    """`cargo test` for `crate_dir`; `--workspace` where the manifest is a virtual workspace (radioctl, hams_modem_vara)."""
+    with open(os.path.join(crate_dir, "Cargo.toml"), encoding="utf-8") as f:
+        text = f.read()
+    return ["cargo", "test"] + (["--workspace"] if "[package]" not in text else [])
+
+
+def main():
+    positional, changed = rust_impact.split_argv(sys.argv[1:])
+    if not positional:
+        print("Usage: check_cargo_test.py <repo_root> [--changed-files PATH...]")
+        sys.exit(1)
+    target = check_target.require_directory(positional[0], "check_cargo_test")
+    crate_dirs = [
+        (repo_root, os.path.join(repo_root, rel))
+        for repo_root in _resolve_repo_roots(target)
+        for rel in TEST_CRATES
+        if os.path.isfile(os.path.join(repo_root, rel, "Cargo.toml"))
+    ]
+    check_target.require_scanned(len(crate_dirs), target, "check_cargo_test", "TEST_CRATES crates")
+    crate_dirs = narrow_to_changed(crate_dirs, changed, "test")
+    failed = False
+    for repo_root, crate_dir in crate_dirs:
+        res = subprocess.run(test_command(crate_dir), capture_output=True, text=True, cwd=crate_dir)
+        if res.returncode != 0:
+            failed = True
+            print(f"❌ cargo test failed in {os.path.relpath(crate_dir, os.path.dirname(repo_root))}:")
+            print("\n".join((res.stdout + res.stderr).splitlines()[-60:]))
+    sys.exit(1 if failed else 0)
+
+
+if __name__ == "__main__":
+    main()
