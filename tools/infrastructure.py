@@ -12223,6 +12223,8 @@ WantedBy=timers.target
                 # upload attempt failed with "Read-only file system" until this was
                 # added.
                 "/opt/hams/spool",
+                # Odoo deletes a pruned or refused release file here (ham_relay_bridge/relay_files.py). "-": created by hand once.
+                "-/var/lib/hams/relay_files",
             ],
             # The hams_rpc_guard Unix socket (/run/odoo/rpc.sock, odoo.conf below): systemd creates /run/odoo owned by odoo and
             # it must be 0755 (0750 keeps every hamsd daemon user out of it); the socket's group is hamsd (odoo.conf), which Odoo

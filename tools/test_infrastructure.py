@@ -1590,6 +1590,15 @@ class ProvisionSystemdOverrideTests(_TmpDirTestCase):
         infra.provision_odoo_systemd_override(run_cmd, {}, False)
         run_cmd.assert_not_called()
 
+    def test_the_odoo_override_may_write_the_relay_files_directory(self):
+        # Odoo deletes a pruned or refused release file in /var/lib/hams/relay_files (ham_relay_bridge/relay_files.py); under
+        # ProtectSystem=strict that fails with EROFS unless the directory is in ReadWritePaths. "-": the directory is created
+        # by hand once, so the unit must still start before it exists.
+        infra.provision_systemd_override(MagicMock(), {}, environment="prod", dest_dir=self.tmp)
+        with open(os.path.join(self.override_dir, "override.conf")) as f:
+            lines = f.read().splitlines()
+        self.assertEqual(lines.count("ReadWritePaths=-/var/lib/hams/relay_files"), 1)
+
     def test_the_odoo_override_carries_the_kernel_and_syscall_sandbox(self):
         # docs/explain/security.md gap G13: odoo.service had only ProtectSystem/PrivateTmp/PrivateDevices/NoNewPrivileges.
         # @resources stays allowed because Odoo workers call setrlimit (limit_memory_hard).
