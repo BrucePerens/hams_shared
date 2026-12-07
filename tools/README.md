@@ -371,9 +371,10 @@ same budget, least-recently-used pruning, lock and unused-days rule as the lint 
 Yields (str) the directory to pass as `CARGO_TARGET_DIR`:
 1. `HAMS_LINT_NO_CACHE=1`: a new throwaway directory, deleted when the block ends;
 2. a `CARGO_TARGET_DIR` already in `environ`: that directory, untouched (never pruned or locked);
-3. otherwise the named directory, after `prepare_cargo_target`: unused directories of the base removed, the directory
-   pruned (incremental data first, then whole units, oldest first, to 80 % of the budget) when it is over `cargo_gb` or
-   the disk is under `free_floor_gb`, and cleared when that is not enough. It never raises for lack of space.
+3. otherwise the named directory, after `prepare_cargo_target`: unused directories of the base removed; when the whole
+   tree is over `cargo_gb` or the disk under `free_floor_gb`, other directories removed least recently used first (only
+   ones whose lock is free; a locked one is never touched); then this directory pruned (incremental data first, then whole
+   units, oldest first, to 80 % of what is left of the budget), and cleared when that is not enough. It never raises for lack of space.
 
 Special concerns: holds the exclusive flock `<dir>.lock` from before the prune until the block ends, so a second build in the
 same directory waits and a prune never runs under a live build; blocks while another holder has it. The budget is the
