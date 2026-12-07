@@ -288,6 +288,7 @@ STEP_META = {
     "check_cargo_deny": {"suffixes": _RS, "lock": "cargo", "cacheable": False},
     "check_cargo_clippy": {"suffixes": _RS, "lock": "cargo"},
     "check_cargo_fmt": {"suffixes": _RS, "lock": "cargo"},
+    "check_cargo_test": {"suffixes": _RS, "lock": "cargo"},
     "console sources": {"lock": "cargo", "cacheable": False},
     "check_pip_audit": {
         "suffixes": frozenset({".txt"}),
@@ -2789,6 +2790,12 @@ def main():
     _add(
         "check_cargo_fmt",
         [python_exec, os.path.join(dir_path, "tools", "check_cargo_fmt.py"), dir_path] + rust_changed_args,
+    )
+
+    # 52b. check_cargo_test -- `cargo test` on the crates in check_cargo_test.TEST_CRATES. Nothing ran their tests: bench_mcp and relay_broker were red on main unnoticed.
+    _add(
+        "check_cargo_test",
+        [python_exec, os.path.join(dir_path, "tools", "check_cargo_test.py"), dir_path] + rust_changed_args,
     )
 
     # 53. check_claims_freshness -- ADR 0091's own real, named follow-on ("not yet wired into
