@@ -18,3 +18,10 @@ serde_json = "1"
 
 [profile.release]
 opt-level = 1
+
+# Smaller dev/test builds: panics keep file:line, no full debug info. Full info: see docs (CARGO_PROFILE_DEV_DEBUG=full).
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false

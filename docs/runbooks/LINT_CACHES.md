@@ -46,6 +46,10 @@ four `relay-export-test` copies (4.5 GB each, all `debug/deps` and `build/`; inc
 in RAM the relay export test now uses one directory for every slot (its lock already makes builds take turns). Each lint run prints `lint cache: RAM cache X GB of Y GB budget`
 and `/dev/shm/hams-ram-usage.json` carries the same numbers (`ram_dirs.py usage`). Documentation of every function: `tools/README.md`, "Build and test scratch directories in RAM". **Relay structural tests (2026-11-22):** they no longer take turns on one directory: each run mounts its own overlay (`warm_build.py`, `unshare -rm`) over a read-only warm stack of main's builds, its upper (a few GB at most) lives in this RAM cache and counts in the budget, and a passing run that built exactly main becomes the next layer; `HAMS_LINT_RELAY_OVERLAY=0` returns to the single shared directory. Details: `tools/README.md`, "Warm build directories for parallel runs".
 
+### Debug info in Rust dev and test builds (2026-12-07)
+
+Every Rust workspace in hams_com, hams_open and hams_shared sets `[profile.dev] debug = "line-tables-only"` (the `test` profile inherits it) and `[profile.dev.package."*"] debug = false`, so our own code keeps file:line in panics and backtraces while dependencies carry no debug info; test binaries and `target/` shrink a lot. `[profile.release]` and the fuzz workspaces are unchanged. To get full debug info back for a debugger session, build with `CARGO_PROFILE_DEV_DEBUG=full cargo build` (our own code; add `--config 'profile.dev.package."*".debug=true'` for dependencies too), or add a `[profile.debugging]` with `inherits = "dev"` and `debug = "full"` to the workspace and use `--profile debugging`.
+
 ### Budgets
 
 | Machine | `cargo_gb` (whole tree) | `free_floor_gb` | `results_mb` | Why |
