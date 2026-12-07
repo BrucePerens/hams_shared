@@ -96,6 +96,20 @@ Where many subscribers share a link (a hub site's LAN, or our own shared RF segm
 
 A node that was offline asks `GET /bcast/<channel>/head` (and for a `log` channel `GET .../since/<seq>`) from `www.ham` or its upstream cache, exactly the path it uses daily. Nothing else is needed. `have_seq` in `SUB` lets an upstream push a missed head at once.
 
+### 2.6 Decentralized operation without www.ham (proposed, not decided)
+
+Sections 2.3 to 2.5 assume a tree rooted at `www.ham`. The link-state routing proposal (hams_com `docs/proposals/IPV6_LINK_STATE_ROUTING.md`, awaiting Bruce) needs the same messages to travel with no `www.ham` and no hams.com in the path. The message, channel, signing and delta of sections 1.2 and 2.2 do not change. It relies on these additions, for routing channels only:
+
+- **Neighbour flooding instead of the tree.** A router that accepts a new message (the existing `seq` rule) forwards it to every neighbour except the sender. `seq` is the duplicate suppression and the loop stop; there is no tree, so "loops cannot form because `www.ham` is the root" (4a) does not hold here, and `seq` is what holds. Link-scope traffic is sent at hop limit 1.
+- **Catch-up between neighbours.** The periodic hello carries a SHA-256 over the sorted `(channel id, stored seq)` list. Equal hashes: nothing more. Different: the neighbours swap the lists and the one that is behind fetches. The comparison uses the **stored** `seq`, not the highest accepted one: `receive` records a `seq` as accepted before the file is stored, so a failed fetch must be retried from the comparison, not from a repeated head.
+- **Any holder serves.** A router that holds a channel serves `GET /bcast/<channel>/head`, `/<seq>` and `/delta/<seq>` to its neighbours as `www.ham` does (current file and last message only; the delta only from exactly one version back). The requester checks the announced hash, so no neighbour is trusted for the bytes. `www.ham` is one more holder.
+- **Discovery** by a signed list of the publishers that may publish (for routing, the hub list), from which channel ids are computed; no directory.
+- **Max age and refresh.** The publisher re-issues daily; a receiver drops a publisher's state after 3 days without a higher `seq`, counted on the receiver's monotonic clock, not on `issued_at`.
+- **Clock.** Such a channel is exempt from the 24-hour-ahead `issued_at` check, as the CRL is (section 2.2), so a slow clock never drops updates.
+- **Airtime caps (section 5, D2).** The proposal assumes none, following Bruce's ruling against rate limits; section 5 and D2 should be dropped or made not to apply to these channels when he decides.
+
+Not decided: whether routing is built this way at all.
+
 ## 3. What the existing protocols give (researched)
 
 - **NORM, RFC 5740** (NACK-oriented reliable multicast): sender multicasts, receivers send NACKs with randomised backoff and suppression; feedback can be multicast or unicast to the sender, who then relays the feedback state to the group; it includes congestion control and GRTT estimation; FEC-based repair. Designed for IP multicast routing or unicast return paths ("generic IP multicast routing and forwarding services", abstract). Reused: the NACK suppression idea (phase 2). Not used: the protocol itself, its congestion control and its per-sender state are heavy for a 4 KB object and a few messages a day, and it assumes a multicast-capable path, which AREDN does not give (section 4). Source: https://www.rfc-editor.org/rfc/rfc5740.txt.
