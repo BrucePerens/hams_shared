@@ -27,6 +27,8 @@ What goes up (all of it encrypted on this host before it leaves, so B2 only ever
     (Ogg/Opus plus a .json sidecar each). Bruce's rule: data kept forever is backed up. Only finalised files go up
     (*.tmp in-progress files are ignored), and this source alone is kept FOREVER: its kopia policy keeps every
     snapshot, so nothing in the repository's history of the recordings ever expires;
+  * /var/lib/powerdns/pdns.sqlite3 (a "sqlite" source, hams1 only): the DNSSEC keys. `sqlite3 -readonly .dump` goes on a pipe
+    into kopia (no staging copy); the restore test loads the stored dump into an empty in-memory database.
   * /var/lib/odoo/hams_crypto.secret (a "files" source, hams1 only): the key zero_sudo uses for encrypted fields in
     hams_prod. Without it a restored database has unreadable encrypted fields. It is read by root and uploaded
     on stdin like a database dump (no copy is staged on disk); `restore-test` brings it back and compares
@@ -74,6 +76,7 @@ import random  # audit-ignore-weak-random: picks which files to spot-check; unpr
 import re
 import secrets
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tarfile
@@ -160,6 +163,7 @@ class Config:
     restore_recordings_files: int
     config_set: bool = False   # also snapshot the system configuration set (CONFIG_SET_PATHS) as one tar stream
     config_root: str = "/"     # where the set is read from; only tests change it
+    sqlite: list = dataclasses.field(default_factory=list)  # [{"name":..., "path":..., "optional": bool}]: live sqlite files, dumped on a pipe
 
     @property
     def lock_path(self):
@@ -241,6 +245,14 @@ def load_config(path):
             raise ConfigError(f"duplicate source name {item['name']}")
         seen.add(item["name"])
         files.append({"name": item["name"], "path": item["path"], "optional": bool(item.get("optional", False))})
+    sqlite = []
+    for item in raw.get("sqlite", []):
+        if not NAME_RE.match(item.get("name", "")) or not os.path.isabs(item.get("path", "")):
+            raise ConfigError(f"sqlite source needs a lower-case name and an absolute path: {item!r}")
+        if item["name"] in seen:
+            raise ConfigError(f"duplicate source name {item['name']}")
+        seen.add(item["name"])
+        sqlite.append({"name": item["name"], "path": item["path"], "optional": bool(item.get("optional", False))})
     restore = raw.get("restore_test", {})
     return Config(
         backend=backend,
@@ -252,6 +264,7 @@ def load_config(path):
         retention=retention,
         paths=paths,
         files=files,
+        sqlite=sqlite,
         tenant_spec_dir=raw.get("tenant_spec_dir", "/opt/hams/etc/tenants.d"),
         tenant_data_root=raw.get("tenant_data_root", "/var/lib/hams-tenants"),
         databases=databases,
@@ -297,8 +310,8 @@ def fingerprint(password):
 @dataclasses.dataclass(frozen=True)
 class Source:
     name: str          # stable key; the snapshot's virtual path derives from it
-    kind: str          # "path", "file", "config" (the system configuration set as a tar stream) or "db"
-    path: str = ""     # for "path" and "file"
+    kind: str          # "path", "file", "config" (the system configuration set as a tar stream), "sqlite" or "db"
+    path: str = ""     # for "path", "file" and "sqlite"
     database: str = ""  # for "db"
     exclude: tuple = ()
     content_addressed: bool = False
@@ -313,6 +326,8 @@ class Source:
             return f"/hams-b2-virtual/file/{self.name}"
         if self.kind == "config":
             return f"/hams-b2-virtual/config/{self.name}"
+        if self.kind == "sqlite":
+            return f"/hams-b2-virtual/sqlite/{self.name}"
         return f"/hams-b2-virtual/db/{self.database}"
 
 
@@ -353,6 +368,11 @@ def build_sources(cfg):
             print(f"note: optional source {item['name']} skipped, {item['path']} does not exist", file=sys.stderr)
             continue
         sources.append(Source(name=item["name"], kind="file", path=item["path"]))
+    for item in cfg.sqlite:
+        if item["optional"] and not os.path.isfile(item["path"]):
+            print(f"note: optional source {item['name']} skipped, {item['path']} does not exist", file=sys.stderr)
+            continue
+        sources.append(Source(name=item["name"], kind="sqlite", path=item["path"]))
     if cfg.config_set:
         sources.append(Source(name=CONFIG_SET_SOURCE, kind="config", path=cfg.config_root))
     for name in discover_tenants(cfg):
@@ -701,6 +721,22 @@ def snapshot_source(cfg, env, source, runner):
                 raise BackupError(f"source file {source.path} cannot be read: {exc}") from None
             with handle as f:
                 runner.run(snapshot_argv(cfg, source, stdin_file=name), env=env, stdin=f, capture=True)
+    elif source.kind == "sqlite":
+        # The live file is dumped as SQL on a pipe straight into kopia: no staging copy of the keys it holds.
+        argv = snapshot_argv(cfg, source, stdin_file=source.name + ".sql")
+        dump = ["sqlite3", "-readonly", source.path, ".dump"]
+        if runner.plan:
+            runner.say(f"PLAN {' '.join(dump)} | {' '.join(argv)}")
+        else:
+            with subprocess.Popen(dump, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:  # audit-ignore-path
+                try:
+                    runner.run(argv, env=env, stdin=proc.stdout, capture=True)
+                finally:
+                    proc.stdout.close()
+                    err = proc.stderr.read()
+            if proc.returncode != 0:
+                raise BackupError(f"sqlite3 .dump of {source.name} failed with exit code {proc.returncode} "
+                                  f"{err.decode(errors='replace').strip()[-400:]}")
     elif source.kind == "config":
         # One redacted tar of the configuration set on stdin, from an anonymous temporary file (never a named copy on disk).
         argv = snapshot_argv(cfg, source, stdin_file=CONFIG_SET_SOURCE + ".tar")
@@ -1049,6 +1085,25 @@ def restore_file_test(cfg, env, source, snap, runner, scratch):
     return {"file": source.name, "compared": True}
 
 
+def restore_sqlite_test(cfg, env, source, snap, runner, scratch):
+    """Restores the newest dump of a sqlite source and loads it into an empty in-memory database. Only the name
+    and the table count are reported; the dump (it holds keys) is deleted with the scratch directory."""
+    target = os.path.join(scratch, f"sqlite_{source.name}.sql")
+    runner.run([cfg.kopia, "restore", f"{snap['rootEntry']['obj']}/{source.name}.sql", target], env=env, capture=True)
+    db = sqlite3.connect(":memory:")
+    try:
+        with open(target, "r", encoding="utf-8") as f:  # audit-ignore-path
+            db.executescript(f.read())
+        tables = db.execute("SELECT count(*) FROM sqlite_master WHERE type = 'table'").fetchone()[0]
+    except (OSError, sqlite3.Error, UnicodeDecodeError):
+        raise BackupError(f"{source.name}: the restored dump does not load into an empty database") from None
+    finally:
+        db.close()
+    if tables == 0:
+        raise BackupError(f"{source.name}: the restored dump holds no tables")
+    return {"file": source.name, "tables": tables}
+
+
 # [@ANCHOR: b2_backup:restore_config_set]
 def restore_config_test(cfg, env, source, snap, runner, scratch):
     """Restores the newest configuration tar, checks it lists members and holds no unredacted secret value.
@@ -1132,6 +1187,12 @@ def cmd_restore_test(cfg, runner, seed=None):
                 if source.kind == "file" and source.name in snaps:
                     try:
                         report["files"].append(restore_file_test(cfg, env, source, snaps[source.name], runner, scratch))
+                    except BackupError as exc:
+                        problems.append(str(exc))
+            for source in sources:
+                if source.kind == "sqlite" and source.name in snaps:
+                    try:
+                        report["files"].append(restore_sqlite_test(cfg, env, source, snaps[source.name], runner, scratch))
                     except BackupError as exc:
                         problems.append(str(exc))
             for source in sources:

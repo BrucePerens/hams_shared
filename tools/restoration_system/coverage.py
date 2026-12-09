@@ -40,7 +40,7 @@ def covered(path: str, prefixes: Iterable[str]) -> bool:
 
 def backup_prefixes(profile: dict[str, Any], kind: str) -> list[str]:
     if kind == "b2":
-        return list(profile["b2_kopia_paths"]) + list(profile["b2_kopia_files"].values())
+        return list(profile["b2_kopia_paths"]) + list(profile["b2_kopia_files"].values()) + list(profile.get("b2_kopia_sqlite", {}).values())
     return ["/" + p for p in profile["config_tar_scope"]] + list(profile["local_files_sources"].values())
 
 

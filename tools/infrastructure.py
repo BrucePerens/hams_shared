@@ -5222,6 +5222,9 @@ WantedBy=timers.target
   "files": [
     {{"name": "hams_crypto_secret", "path": "/var/lib/odoo/hams_crypto.secret", "optional": true}}
   ],
+  "sqlite": [
+    {{"name": "powerdns_sqlite", "path": "/var/lib/powerdns/pdns.sqlite3", "optional": true}}
+  ],
   "config_set": true,
   "tenant_spec_dir": "/opt/hams/etc/tenants.d",
   "tenant_data_root": "/var/lib/hams-tenants",

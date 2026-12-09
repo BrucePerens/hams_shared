@@ -219,6 +219,14 @@ def test_file_items_refuses_a_listed_file_and_local_source_with_no_snapshot():
         local.file_items()
 
 
+def test_file_items_refuses_a_listed_sqlite_with_no_snapshot():
+    bs = ss.BackupSet("b2", FakeRunner({}), si.Secrets({}), {"b2_kopia_paths": [], "b2_kopia_files": {}, "b2_kopia_sqlite": {"pdns": "/p"}}, "/w")
+    with pytest.raises(RestorationError, match="pdns"):
+        bs.file_items()
+    bs.kopia_snapshots = [_snap("/hams-b2-virtual/sqlite/pdns")]
+    assert [(i.kind, i.path) for i in bs.file_items()] == [("sqlite", "/p")]
+
+
 def test_apply_rsync_stat_refuses_a_path_outside_the_tree(tmp_path):
     tree = tmp_path / "t"
     tree.mkdir()
