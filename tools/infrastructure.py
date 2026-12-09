@@ -5057,7 +5057,9 @@ PrivateDevices=true
 NoNewPrivileges=true
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 CapabilityBoundingSet=
-# The pdns.sync account (hamsd_dns_sync): the same DNS-zone family and the same Odoo key. It makes each key and certificate in memory and writes no file, so the unit has no writable path.
+# The pdns.sync account (hamsd_dns_sync): the same DNS-zone family and the same Odoo key. A member's key and certificate are made in memory and written nowhere. The one place it writes is StateDirectory below: the certificate of a redirect order (purpose redirect), kept per host name for the redirect server.
+StateDirectory=hams-redirect-certs
+StateDirectoryMode=0700
 ProtectProc=invisible
 ProcSubset=pid
 UMask=0027
@@ -5081,6 +5083,7 @@ EnvironmentFile=/opt/hams/etc/common.env
 Environment="ODOO_USER=dns_api_service_internal"
 Environment="ODOO_KEY_FILE=/opt/hams/etc/keys/dns_sync/dns_api_service_internal.key"
 Environment="PYTHONPATH=/opt/hams/daemons"
+Environment="MEMBER_CERT_REDIRECT_DIR=/var/lib/hams-redirect-certs"
 
 # Execution via system Python
 ExecStart=/usr/bin/python3 /opt/hams/daemons/member_cert/main.py
