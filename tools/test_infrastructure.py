@@ -5206,6 +5206,7 @@ class ExternalFetchUnitClassificationTests(unittest.TestCase):
         "hams-auth-gateway.service": "local server",
         "hams-turn.service": "coturn relays only what a credentialed client sends it; fetches nothing from a third party",
         "hams-llama-server.service": "llama.cpp serves a model file already on disk to loopback clients; it opens no outgoing connection (IPAddressDeny=any in the unit; built without libcurl)",
+        "shack-console.service": "local static server on 127.0.0.1; serves embedded files, fetches nothing",
         "hams-pgbackrest-backup.path": "fires only on a spool file a configured backup job writes",
         "hams-pgbackrest-backup.service": "runs only for a configured backup job",
         "hams-pycache.service": "compiles local Python files",
@@ -8905,14 +8906,21 @@ class FirewallRulesProvisioningTests(_TmpDirTestCase):
         self.assertIn("BRIDGE_STUN_BIND", infra.MANIFEST["env_groups"]["bridge.env"])
 
 
-class ShackConsoleUnitRetiredTests(unittest.TestCase):
-    """The hosted shack console was removed on 2026-11-30 (Bruce): hams1's nginx console-removed.conf answers on 127.0.0.1:8767
-    and shack-console.service was stopped and disabled. Provisioning must not install the unit, and the "Provisioned Units In
-    Operation" check (which expects every unit the MANIFEST installs to run) must not expect it (ticket 198)."""
+class ShackConsoleUnitTests(unittest.TestCase):
+    """The shack console's unit as provisioned (hams_com daemons/shack_console/packaging/shack-console.service is identical)."""
 
-    def test_the_manifest_installs_no_shack_console_unit(self):
-        paths = [entry.get("path") for entry in infra.MANIFEST["static_files"]]
-        self.assertNotIn("/opt/hams/systemd/shack-console.service", paths)
+    def _unit(self):
+        entry = next(i for i in infra.MANIFEST["static_files"] if i.get("path") == "/opt/hams/systemd/shack-console.service")
+        return entry["content"]
+
+    def test_the_dynamic_user_can_reach_the_binary_under_opt_hams(self):
+        # hams1's /opt/hams is mode 750 with an execute-only ACL for hams_traverse; DynamicUser cannot exec without it.
+        self.assertIn("\nSupplementaryGroups=hams_traverse\n", self._unit())
+
+    def test_it_stays_loopback_only_and_dynamic(self):
+        unit = self._unit()
+        for line in ("DynamicUser=yes", "IPAddressDeny=any", "IPAddressAllow=localhost"):
+            self.assertIn(line, unit)
 
 
 class AuthGatewayDirectoriesTests(unittest.TestCase):
