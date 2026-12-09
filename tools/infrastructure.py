@@ -3562,6 +3562,31 @@ MANIFEST = {
             "acl": ["g:hams_traverse:--x"],
             "environments": ["prod", "test"],
         },
+        # member.cert.service (hamsd_dns_sync) reads the ACME account certbot registered (daemons/member_cert load_account): traverse on
+        # these two, read on config/accounts and what is below it. Nothing under config/live or config/archive (the certificate keys).
+        # An account certbot registers after this run is covered by the next run. Production only: the unit is.
+        {
+            "path": "/var/lib/hams-acme",
+            "owner": "root:root",
+            "provision_mode": "700",
+            "acl": ["u:hamsd_dns_sync:--x"],
+            "environments": ["prod"],
+        },
+        {
+            "path": "/var/lib/hams-acme/config",
+            "owner": "root:root",
+            "provision_mode": "700",
+            "acl": ["u:hamsd_dns_sync:--x"],
+            "environments": ["prod"],
+        },
+        {
+            "path": "/var/lib/hams-acme/config/accounts",
+            "owner": "root:root",
+            "provision_mode": "700",
+            "acl": ["u:hamsd_dns_sync:rX"],
+            "acl_recursive": True,
+            "environments": ["prod"],
+        },
         {
             "path": "/opt/hams/downloads/ncvec_sync",
             "owner": "hamsd_ncvec_sync:hamsd_ncvec_sync",
@@ -12538,7 +12563,8 @@ def _apply_directory_acl(spec, path, environment, run_cmd_func):
     Production only: the daemon accounts that need the grant exist on every environment, but the
     sandboxes of a test host never run them. `setfacl -m` is idempotent. The traversal group is
     the replacement for hams_com membership (DAEMON_OS_ISOLATION_PLAN.md, Phase 2): execute
-    permission on a directory lets an account open a path it already knows and never list it."""
+    permission on a directory lets an account open a path it already knows and never list it.
+    "acl_recursive" (true) applies the entry to what is already below `path` too (setfacl -R)."""
     entries = spec.get("acl")
     if not entries or environment != "prod":
         return
@@ -12550,7 +12576,7 @@ def _apply_directory_acl(spec, path, environment, run_cmd_func):
                 "setfacl is not installed (apt package acl); the traversal grant on "
                 f"{path} cannot be applied. Install it: apt-get install acl"
             )
-        command = ["setfacl", "-m", entry, path]
+        command = ["setfacl", *(["-R"] if spec.get("acl_recursive") else []), "-m", entry, path]
         if run_cmd_func is not None:
             run_cmd_func(command)
         else:

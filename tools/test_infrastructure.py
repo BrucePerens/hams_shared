@@ -7283,8 +7283,31 @@ class TraversalGrantTests(_SafePatchTestCase):
         "/opt/hams/cache", "/opt/hams/cache/ms-playwright", "/opt/hams/spool/web_bot_auth_keys",
     ]
 
+    ACME_ACCOUNT_PATHS = ["/var/lib/hams-acme", "/var/lib/hams-acme/config", "/var/lib/hams-acme/config/accounts"]
+
     def _dirs(self):
         return {d["path"]: d for d in infra.MANIFEST["directories"]}
+
+    def test_the_member_cert_account_reads_the_acme_account_and_nothing_else_under_certbots_directory(self):
+        # The ACME account certbot registered is read by member.cert.service as hamsd_dns_sync (daemons/member_cert load_account):
+        # traverse on the two parents, read on config/accounts below. Never config/live or config/archive (the certificate keys).
+        dirs = self._dirs()
+        self.assertEqual(dirs["/var/lib/hams-acme"]["acl"], ["u:hamsd_dns_sync:--x"])
+        self.assertEqual(dirs["/var/lib/hams-acme/config"]["acl"], ["u:hamsd_dns_sync:--x"])
+        accounts = dirs["/var/lib/hams-acme/config/accounts"]
+        self.assertEqual(accounts["acl"], ["u:hamsd_dns_sync:rX"])
+        self.assertTrue(accounts["acl_recursive"])
+        for d in infra.MANIFEST["directories"]:
+            if d["path"].startswith("/var/lib/hams-acme"):
+                self.assertEqual(d["environments"], ["prod"])
+                self.assertIn(d["path"], self.ACME_ACCOUNT_PATHS, "no other path under certbot's directory gets an entry or an ACL")
+
+    def test_a_recursive_directory_acl_runs_setfacl_with_dash_r(self):
+        calls = []
+        spec = {"path": "/x", "acl": ["u:hamsd_dns_sync:rX"], "acl_recursive": True}
+        self.safe_patch_object(infra.shutil, "which", return_value="/usr/bin/setfacl")
+        infra._apply_directory_acl(spec, "/x", "prod", calls.append)
+        self.assertEqual(calls, [["setfacl", "-R", "-m", "u:hamsd_dns_sync:rX", "/x"]])
 
     def test_the_directories_a_family_passes_through_grant_execute_only_to_the_traversal_group(self):
         dirs = self._dirs()
@@ -7294,6 +7317,8 @@ class TraversalGrantTests(_SafePatchTestCase):
 
     def test_nothing_else_carries_an_acl_and_no_grant_is_more_than_execute(self):
         for d in infra.MANIFEST["directories"]:
+            if d["path"] in self.ACME_ACCOUNT_PATHS:
+                continue
             for entry in d.get("acl", []):
                 with self.subTest(path=d["path"], entry=entry):
                     self.assertIn(d["path"], self.GRANTED)
