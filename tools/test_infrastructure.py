@@ -9049,13 +9049,18 @@ class MemberCertUnitTests(unittest.TestCase):
         self.assertIn("member.cert.service", infra.external_fetch_unit_names())
         self.assertIn("member.cert.service", infra.opt_in_unit_names())
 
-    def test_unit_runs_as_the_dns_sync_account_with_its_odoo_key_and_writes_no_file(self):
+    def test_unit_runs_as_the_dns_sync_account_with_its_odoo_key_and_writes_only_the_redirect_directory(self):
         content = self._unit()["content"]
         self.assertIn("User=hamsd_dns_sync", content)
         self.assertIn('Environment="ODOO_KEY_FILE=/opt/hams/etc/keys/dns_sync/dns_api_service_internal.key"', content)
         self.assertIn("ExecStart=/usr/bin/python3 /opt/hams/daemons/member_cert/main.py", content)
         self.assertIn("ProtectSystem=strict", content)
-        self.assertNotIn("ReadWritePaths", content, "the daemon keeps every key and certificate in memory and writes no file")
+        # A redirect order's certificate is written under MEMBER_CERT_REDIRECT_DIR (main.py install_redirect_cert); with the variable unset
+        # every redirect order fails. StateDirectory makes the directory and is the unit's one writable path (ProtectSystem=strict).
+        self.assertIn('Environment="MEMBER_CERT_REDIRECT_DIR=/var/lib/hams-redirect-certs"', content)
+        self.assertIn("StateDirectory=hams-redirect-certs", content)
+        self.assertIn("StateDirectoryMode=0700", content)
+        self.assertNotIn("ReadWritePaths", content)
         self.assertEqual(infra.ROTATED_KEY_RELOAD_POLICY["member.cert.service"][0], "hams_config")
 
 
