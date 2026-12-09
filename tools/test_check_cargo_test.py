@@ -22,6 +22,17 @@ class CommandTests(unittest.TestCase):
     def test_virtual_workspace_runs_the_whole_workspace(self):
         self.assertEqual(self._command('[workspace]\nmembers = ["a"]\n'), ["cargo", "test", "--workspace"])
 
+    def test_the_protocol_models_run_in_release_two_at_a_time(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            crate = os.path.join(tmp, "daemons", "radioctl", "models", "tx_protocol")
+            os.makedirs(crate)
+            with open(os.path.join(crate, "Cargo.toml"), "w", encoding="utf-8") as f:
+                f.write('[package]\nname = "tx_protocol_models"\n\n[workspace]\n')
+            self.assertEqual(
+                chk.test_command(crate), ["cargo", "test", "--release", "--", "--test-threads", "2"]
+            )
+        self.assertIn("daemons/radioctl/models/tx_protocol", chk.TEST_CRATES)
+
     def test_list_entries_are_relative_and_unique(self):
         self.assertEqual(len(set(chk.TEST_CRATES)), len(chk.TEST_CRATES))
         self.assertFalse([c for c in chk.TEST_CRATES if os.path.isabs(c)])
