@@ -32,6 +32,7 @@
     "/opt/hams/backups/tenants"
   ],
   "b2_kopia_files": {"hams_crypto_secret": "/var/lib/odoo/hams_crypto.secret"},
+  "b2_kopia_sqlite": {"powerdns_sqlite": "/var/lib/powerdns/pdns.sqlite3"},
   "local_files_sources": {
     "filestore": "/var/lib/odoo/.local/share/Odoo/filestore/hams_prod",
     "static_perens_com": "/var/lib/hams-static/perens_com/static",

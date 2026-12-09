@@ -79,6 +79,11 @@ class BackupSet:
                 if not snap:
                     raise RestorationError("the Backblaze set has no snapshot of file %s, which the profile lists: refusing a restore that would silently lack it" % name)
                 items.append(FileItem("kopia file " + name, snap, path, "file"))
+            for name, path in self.profile.get("b2_kopia_sqlite", {}).items():
+                snap = by_path.get("/hams-b2-virtual/sqlite/" + name)
+                if not snap:
+                    raise RestorationError("the Backblaze set has no snapshot of sqlite %s, which the profile lists: refusing a restore that would silently lack it" % name)
+                items.append(FileItem("kopia sqlite " + name, snap, path, "sqlite"))
         else:
             config = src.newest_by_tag(self.kopia_snapshots, "config")
             for name, snap in sorted(config.items()):
@@ -215,6 +220,19 @@ def restore_item(item: FileItem, bs: BackupSet, tree: str, scratch: str, runner:
         target = os.path.join(tree, item.path.lstrip("/"))
         os.makedirs(os.path.dirname(target), exist_ok=True)
         shutil.copy2(found[0], target)
+        shutil.rmtree(dest_root, ignore_errors=True)
+        return "%s -> %s" % (item.label, item.path)
+    if item.kind == "sqlite":
+        bs.kopia.restore(item.snapshot["id"], dest_root)
+        found = [os.path.join(d, f) for d, _, fs in os.walk(dest_root) for f in fs] if os.path.isdir(dest_root) else [dest_root]
+        if len(found) != 1:
+            raise RestorationError("%s: expected one dump in the snapshot, found %d" % (item.label, len(found)))
+        target = os.path.join(tree, item.path.lstrip("/"))
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        if os.path.exists(target):
+            os.remove(target)
+        with open(found[0], "rb") as dump:
+            runner.run(["sqlite3", target], stdin=dump)
         shutil.rmtree(dest_root, ignore_errors=True)
         return "%s -> %s" % (item.label, item.path)
     bs.kopia.restore(item.snapshot["id"], dest_root)

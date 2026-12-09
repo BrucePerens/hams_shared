@@ -224,6 +224,43 @@ class DumpStagingCleanupTests(_Env):
         self.assertFalse(os.path.exists(self._dump_with(["sh", "-c", "echo not-a-dump", "--"])))
 
 
+class SqliteSourceBackupTests(_Env):
+    """A live sqlite database (PowerDNS's pdns.sqlite3) is dumped with `sqlite3 -readonly .dump` on a pipe to kopia,
+    with no staging file; the restore test loads the stored dump into an empty database."""
+
+    @classmethod
+    def setUpClass(cls):
+        _require("kopia")
+        _require("sqlite3")
+
+    def setUp(self):
+        super().setUp()
+        self.db = self.t("pdns.sqlite3")
+        subprocess.run(["sqlite3", self.db, "CREATE TABLE cryptokeys (id INTEGER PRIMARY KEY, content TEXT);"
+                        "INSERT INTO cryptokeys (content) VALUES ('dnssec-unit-test-key');"], check=True)
+        self.cfg_path = self.config(sqlite=[{"name": "powerdns_sqlite", "path": self.db, "optional": True}])
+        self.cfg = bb.load_config(self.cfg_path)
+        self.assertEqual(self.run_main(self.cfg_path, "init")[0], 0)
+
+    def test_the_dump_is_snapshotted_restored_and_loaded_with_no_staged_copy(self):
+        code, out, err = self.run_main(self.cfg_path, "backup")
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual([s.kind for s in bb.build_sources(self.cfg)], ["sqlite"])
+        for _root, _dirs, names in os.walk(self.cfg.state_dir):
+            self.assertEqual([n for n in names if n.endswith(".sql") or "pdns" in n], [])
+        code, out, err = self.run_main(self.cfg_path, "restore-test")
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(_load(self.cfg.restore_status_path)["files"], [{"file": "powerdns_sqlite", "tables": 1}])
+        self.assertNotIn("dnssec-unit-test-key", out + err)
+
+    def test_an_absent_optional_database_is_skipped_and_a_required_one_fails(self):
+        os.remove(self.db)
+        self.assertEqual(bb.build_sources(self.cfg), [])
+        required = self.config(sqlite=[{"name": "powerdns_sqlite", "path": self.db}])
+        code, out, err = self.run_main(required, "backup")
+        self.assertNotEqual(code, 0, out + err)
+
+
 class SingleFileBackupTests(_Env):
     """Tests [@ANCHOR: b2_backup:restore_file]: a single-file source (hams1's hams_crypto.secret) is uploaded on stdin,
     comes back with the same sha256 in the restore test, and is skipped when absent."""
