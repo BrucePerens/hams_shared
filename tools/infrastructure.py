@@ -1630,7 +1630,7 @@ FAMILY_ACCOUNT_UNITS = {
     },
     "aprs.is.sync.service": {
         "user": "hamsd_aprs_sync",
-        "environment_files": frozenset({"common.env"}),
+        "environment_files": frozenset({"common.env", "redis.env"}),
         "no_state": True,
     },
     "ham.dx.daemon.service": {
@@ -8831,7 +8831,8 @@ WantedBy=timers.target
             "content": """\
 [Unit]
 Description=Ham Radio APRS-IS Sync Daemon
-After=network.target
+After=network.target redis-server.service
+Requires=redis-server.service
 
 [Service]
 # ADR-0070 OS-Level Daemon Restriction
@@ -8862,8 +8863,9 @@ User=hamsd_aprs_sync
 Group=hamsd_aprs_sync
 WorkingDirectory=/opt/hams/daemons/aprs_is_sync
 
-# Code audit, 2026-10-04: aprs_is_sync/main.py reads no environment variable of its own and it reaches Odoo through hams_config (ODOO_URL, DB_NAME, the key file). No database, Redis, RabbitMQ or PowerDNS credential and none of the secrets in core.env or odoo.env is used, so none is loaded.
+# Code audit, 2026-12-09: aprs_is_sync/main.py writes the APRS map layer to Redis through REDIS_URL (hams_com #14232) and reaches Odoo through hams_config (ODOO_URL, DB_NAME, the key file). redis.env is therefore loaded (optional, like the data relay); no database, RabbitMQ or PowerDNS credential and none of the secrets in core.env or odoo.env is used, so none is loaded.
 EnvironmentFile=/opt/hams/etc/common.env
+EnvironmentFile=-/opt/hams/etc/redis.env
 Environment="ODOO_USER=aprs_sync_service_internal"
 Environment="ODOO_KEY_FILE=/opt/hams/etc/keys/aprs_sync/aprs_sync_service_internal.key"
 Environment="PYTHONPATH=/opt/hams/daemons"
