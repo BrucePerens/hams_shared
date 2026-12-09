@@ -44,6 +44,7 @@ TEST_CRATES = (
     "daemons/hams_net_ffi",
     "daemons/hpsdr",
     "daemons/radioctl",
+    "daemons/radioctl/models/tx_protocol",
     "daemons/radiod_client",
     "daemons/relay_broker",
     "daemons/rsp_open",
@@ -54,11 +55,20 @@ TEST_CRATES = (
 )
 
 
+# Extra arguments for one crate. The transmit-protocol models (manual 17 section 6) are model checkers: a debug build would take
+# hours, a release build about three minutes, and each state-space test uses up to 8 threads, so two at a time.
+EXTRA_ARGS = {
+    "daemons/radioctl/models/tx_protocol": ["--release", "--", "--test-threads", "2"],
+}
+
+
 def test_command(crate_dir):
-    """`cargo test` for `crate_dir`; `--workspace` where the manifest is a virtual workspace (radioctl, hams_modem_vara)."""
+    """`cargo test` for `crate_dir`; `--workspace` where the manifest is a virtual workspace (radioctl, hams_modem_vara); plus the crate's
+    EXTRA_ARGS."""
     with open(os.path.join(crate_dir, "Cargo.toml"), encoding="utf-8") as f:
         text = f.read()
-    return ["cargo", "test"] + (["--workspace"] if "[package]" not in text else [])
+    extra = next((a for rel, a in EXTRA_ARGS.items() if os.path.normpath(crate_dir).endswith(os.path.normpath(rel))), [])
+    return ["cargo", "test"] + (["--workspace"] if "[package]" not in text else []) + extra
 
 
 def main():
