@@ -7472,6 +7472,47 @@ class RecursiveOwnerTests(_TmpDirTestCase):
         self.assertEqual(flags, {"x_state": True, "y_plain": False})
 
 
+class AclDirectoryMaskTests(_TmpDirTestCase):
+    """A directory that carries a named ACL entry shows its mask as the group bits (710 = mask --x). A chmod to the
+    manifest's 700 zeroes the mask until setfacl re-runs: a window (and, if setfacl fails, a lasting lockout) for the
+    named user on every provisioning run. Found 2026-12-10 on hams1 (/var/lib/hams-acme/config)."""
+
+    def _run(self, current_mode, wanted="700", has_acl=True):
+        path = os.path.join(self.tmp, "acme_config")
+        os.makedirs(path)
+        os.chmod(path, current_mode)
+        self.safe_patch_object(infra.os, "listxattr",
+                               return_value=["system.posix_acl_access"] if has_acl else [])
+        self.safe_patch_object(infra, "apply_permissions")
+        self.safe_patch_object(infra, "_apply_directory_acl")
+        spec = {"path": path, "owner": None, "provision_mode": wanted, "acl": ["u:x:--x"], "environments": ["prod"]}
+        with patch.dict(infra.MANIFEST, {"directories": [spec]}):
+            infra.apply_production_directories(environment="prod")
+        return infra.apply_permissions.call_args
+
+    def test_group_bits_of_an_acl_directory_are_its_mask_and_are_not_chmodded(self):
+        # Tests [@ANCHOR: infrastructure:apply_production_directories]
+        self.assertIsNone(self._run(0o710).args[2])
+
+    def test_other_bits_of_an_acl_directory_are_still_corrected(self):
+        self.assertEqual(self._run(0o717).args[2], 0o700)
+
+    def test_a_directory_without_an_acl_is_chmodded_as_before(self):
+        self.assertEqual(self._run(0o710, has_acl=False).args[2], 0o700)
+
+    def test_plan_does_not_report_the_mask_as_a_mode_change(self):
+        # Tests [@ANCHOR: infrastructure:plan_ownership]
+        path = os.path.join(self.tmp, "p")
+        os.makedirs(path)
+        os.chmod(path, 0o710)
+        self.safe_patch_object(infra.os, "listxattr", return_value=["system.posix_acl_access"])
+        spec = {"path": path, "owner": None, "provision_mode": "700", "acl": ["u:x:--x"], "environments": ["prod"]}
+        with patch.dict(infra.MANIFEST, {"directories": [spec]}), infra.planning(), \
+                patch.object(infra, "_plan") as plan:
+            infra.apply_production_directories(environment="prod")
+        self.assertNotIn("chmod", [c.args[0] for c in plan.call_args_list])
+
+
 def stat_mode(path):
     return stat.S_IMODE(os.stat(path).st_mode)
 

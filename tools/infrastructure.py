@@ -12530,6 +12530,24 @@ def execute_hooks(environment, run_cmd_func, env_vars=None, dest_dir=""):
                 hook(env_vars or {}, dest_dir, physical_path, run_cmd_func)
 
 
+# [@ANCHOR: infrastructure:mode_keeping_acl_mask]
+def _mode_keeping_acl_mask(path, spec, mode):
+    """The mode to chmod an existing directory to. On a directory with an ACL the group bits are the ACL mask, so a chmod to the
+    manifest's 700 zeroes the mask (the named user loses access) until setfacl runs again: a window on every run and a lasting
+    lockout if setfacl fails (found 2026-12-10, /var/lib/hams-acme/config). When the entry has an "acl" and the directory already
+    carries one, a mode that differs only in the group bits is left alone (None = no chmod; the setfacl that follows recomputes
+    the mask); any other difference is still corrected."""
+    if not spec.get("acl"):
+        return mode
+    try:
+        if "system.posix_acl_access" not in os.listxattr(path):
+            return mode
+        current = os.stat(path).st_mode & 0o7777
+    except OSError:
+        return mode
+    return None if (current & ~0o070) == (mode & ~0o070) else mode
+
+
 # [@ANCHOR: infrastructure:apply_production_directories]
 def apply_production_directories(run_cmd_func=None, environment="prod", dest_dir="", only_host_class=None):
     """Creates every MANIFEST directory for environment and sets its owner and mode. An entry
@@ -12547,17 +12565,18 @@ def apply_production_directories(run_cmd_func=None, environment="prod", dest_dir
             if os.path.islink(path):
                 # chown and chmod follow a link, and a directory under an account-owned parent can be swapped for one.
                 raise RuntimeError(f"refusing {path}: it is a symbolic link, not a directory the manifest created")
+            chmod_to = _mode_keeping_acl_mask(path, d, mode) if exists else mode
             if _planning():
                 if not exists:
                     _plan("mkdir", f"{path} ({d.get('owner')}, {d['provision_mode']})")
                 else:
-                    _plan_ownership(path, d.get("owner"), mode)
+                    _plan_ownership(path, d.get("owner"), chmod_to)
                     if d.get("recursive_owner"):
                         _plan_recursive_ownership(path, d.get("owner"))
                 continue
             os.makedirs(path, mode=mode, exist_ok=True)
             apply_permissions(
-                path, d.get("owner"), mode, recursive=bool(d.get("recursive_owner"))
+                path, d.get("owner"), chmod_to, recursive=bool(d.get("recursive_owner"))
             )
             _apply_directory_acl(d, path, environment, run_cmd_func)
 
