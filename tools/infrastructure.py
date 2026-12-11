@@ -8941,6 +8941,7 @@ SyslogIdentifier=au.pii.sync
 """,
             "owner": "root:root",
             "mode": "644",
+            "opt_in": "has no PII source wired in (fetch_pii_from_elsewhere refuses placeholder PII), so every run exits 1 and pages the failed-units tracker; enable when a real source exists",
             "environments": ["prod", "test"],
         },
         {
@@ -8960,6 +8961,7 @@ WantedBy=timers.target
 """,
             "owner": "root:root",
             "mode": "644",
+            "opt_in": "has no PII source wired in (fetch_pii_from_elsewhere refuses placeholder PII), so every run exits 1 and pages the failed-units tracker; enable when a real source exists",
             "environments": ["prod", "test"],
         },
         {

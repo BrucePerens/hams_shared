@@ -5433,6 +5433,14 @@ class ExternalFetchUnitsNeverActivatedInTestTests(unittest.TestCase):
         )
         self.assertNotIn("code.review.sweep.timer", enabled_test)
 
+    def test_au_pii_sync_timer_is_not_enabled_until_a_pii_source_exists(self):
+        # Tests [@ANCHOR: infrastructure:opt_in_unit_names]
+        # The daemon refuses placeholder PII and exits 1 every day (no real source), which pages the failed-units tracker.
+        units = {"au.pii.sync.service", "au.pii.sync.timer"}
+        self.assertTrue(units <= infra.opt_in_unit_names())
+        enabled = infra._activation_units_to_enable(self._linked_activation_units(), is_test_env=False)
+        self.assertFalse(units & set(enabled))
+
     def test_club_web_search_discovery_units_never_run_on_test_hosts_or_unasked(self):
         # Tests [@ANCHOR: infrastructure:external_fetch_unit_names]
         # Tests [@ANCHOR: infrastructure:opt_in_unit_names]
