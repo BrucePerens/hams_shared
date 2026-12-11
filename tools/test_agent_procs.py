@@ -353,6 +353,26 @@ class ProtectedReasonTests(ProcTestCase):
         self.assertIn("TMPDIR", ap.protected_reason(info, tmpdir="/nonexistent-other"))
         self.assertIsNone(ap.protected_reason(info, tmpdir=self.tmp))
 
+    def test_chrome_under_the_automation_root_is_reapable_others_stay_protected(self):
+        root = f"/tmp/hams-headless-{os.getuid()}"
+        os.makedirs(root, exist_ok=True)
+        unique = tempfile.mkdtemp(dir=root)
+        self.addCleanup(shutil.rmtree, unique, True)
+
+        def chrome(udd):
+            proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", "chrome", f"--user-data-dir={udd}"],
+                                    start_new_session=True)
+            self.spawned.append(proc)
+            self.until(lambda: ap.read_proc(proc.pid) is not None and "chrome" in ap.read_proc(proc.pid).argv)
+            return ap.read_proc(proc.pid)
+
+        self.assertIsNone(ap.protected_reason(chrome(unique), tmpdir=None))
+        self.assertIsNone(ap.protected_reason(chrome(unique), caller_uid=os.getuid(), tmpdir="/nonexistent-other"))
+        self.assertIn("TMPDIR", ap.protected_reason(chrome(root + "/../other"), tmpdir=None))
+        self.assertIn("TMPDIR", ap.protected_reason(chrome(os.path.expanduser("~/.config/google-chrome")), tmpdir=self.tmp))
+        self.assertIsNone(ap.protected_reason(chrome(os.path.join(self.tmp, "profile")), tmpdir=self.tmp))
+        self.assertIn("shared service", ap.protected_reason(self.fake("postgres"), tmpdir=self.tmp))
+
     def test_root_owned_pid_1_and_ancestry_are_protected(self):
         table = ap.snapshot()
         self.assertIn("pid 1", ap.protected_reason(table[1]))

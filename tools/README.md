@@ -3461,7 +3461,7 @@ ends later is done (0). The waiter, its ancestors, its descendants and the forke
 Exit codes: 0 done, 1 failed (or nothing found, for `find`), 2 usage, 3 REFUSED (a protected process, a reused pid, your own ancestry), 75 timeout.
 **Protected, always refused** (no flag lifts it except `--i-am-the-owner-and-checked` for your own recorded job): a process of another user, root or `postgres`; a command containing
 `postgres postmaster redis-server rabbitmq beam.smp epmd systemd sshd gdm gnome claude-desktop`; the `claude` application; a `test.py` run whose directory is not under your
-own worktree; a chrome/chromium whose `--user-data-dir` (or directory) is not under your `TMPDIR` (no `TMPDIR`: all chrome); pid 1; your own ancestry. Tests: `test_agent_procs.py` (real processes: a
+own worktree; a chrome/chromium whose `--user-data-dir` (or directory) is not under your `TMPDIR` (no `TMPDIR`: all chrome) and not under `/tmp/hams-headless-<uid>` (automation root, Bruce 2026-12-11: our headless test Chrome, reapable even when orphaned); pid 1; your own ancestry. Tests: `test_agent_procs.py` (real processes: a
 decoy whose arguments hold the pattern, `exec -a postgres sleep` as the fake PostgreSQL, a wrong start time as pid reuse, a waiter loop whose own text holds the pattern).
 
 ### `[@ANCHOR: agent_procs:ProcInfo]` `ProcInfo`
@@ -3578,7 +3578,7 @@ Purpose: what "the caller's own worktree" means for the `test.py` rule. Returns 
 
 Purpose: where a chrome keeps its profile, to tell a test run's chrome from anyone else's. Returns the value of the `--user-data-dir=` argument, or `None`.
 
-Argument `argv`: the command-line list of a process. Returns the text after the first `--user-data-dir=`, or None when no argument has it (the `--user-data-dir PATH` two-word form is not recognised). `protected_reason` (line 361) calls it so a chrome is protected unless its profile is under the caller's own `TMPDIR`; the person's browser is therefore never signalled. Pure. Test: `test_agent_procs.py`.
+Argument `argv`: the command-line list of a process. Returns the text after the first `--user-data-dir=`, or None when no argument has it (the `--user-data-dir PATH` two-word form is not recognised). `protected_reason` (line 361) calls it so a chrome is protected unless its profile is under the caller's own `TMPDIR` or `/tmp/hams-headless-<uid>`; the person's browser is therefore never signalled. Pure. Test: `test_agent_procs.py`.
 
 ### `[@ANCHOR: agent_procs:is_systemd_run]` `is_systemd_run(info)`
 
@@ -3597,7 +3597,7 @@ Purpose: the single place that says "an agent must never signal this". Called by
 | `family` | set of int | The caller's ancestry (`ancestry`). |
 
 Returns a sentence naming the rule, or `None` when it is the caller's ordinary process. Order of the rules: pid 1; own ancestry; another user, root, or the `postgres` account; a command or name containing `postgres postmaster redis-server rabbitmq beam.smp epmd systemd sshd gdm gnome claude-desktop`;
-the `claude` application; a `test.py` run whose directory is not under `worktree`; a chrome/chromium whose profile or directory is not under `tmpdir`. Pure function of its arguments.
+the `claude` application; a `test.py` run whose directory is not under `worktree`; a chrome/chromium whose profile or directory is not under `tmpdir` and whose `--user-data-dir` is not under `/tmp/hams-headless-<caller_uid>` (the automation root: Bruce 2026-12-11, our headless test Chrome runs under `/tmp/hams-headless-<uid>/<unique>` so it is reapable even when orphaned; user browsers stay protected). Pure function of its arguments.
 
 ### `[@ANCHOR: agent_procs:ps_line]` `ps_line(info)`
 
