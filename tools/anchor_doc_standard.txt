@@ -1339,7 +1339,6 @@ daemons/shack_console/docs/stories/digital_constellation.md
 daemons/shack_console/docs/stories/js_ui_status_panels.md
 daemons/shack_console/docs/stories/js_ui_toggle_dock_owner_label.md
 daemons/shack_console/docs/stories/js_voice_speech_model.md
-hams_shared/docs/stories/radioctl_home_assistant_tls.md
 hams_shared/docs/modules/user_websites.md
 hams_shared/docs/stories/test_coverage.md
 hams_shared/docs/modules/cloudflare.md
@@ -1481,7 +1480,6 @@ daemons/shack_console/docs/stories/audio_vu_meter.md
 daemons/shack_console/docs/stories/award_status_icons.md
 daemons/shack_console/docs/stories/awards.md
 daemons/shack_console/docs/stories/console_starting_layout.md
-daemons/shack_console/docs/stories/console_station_home_assistant.md
 daemons/shack_console/docs/stories/cw_decode_text.md
 daemons/shack_console/docs/stories/digital_ft8_exchange.md
 daemons/shack_console/docs/stories/dvk_transmit_payload.md
@@ -1574,7 +1572,6 @@ daemons/hams_local_relay/docs/stories/relay_function_anchors_mdns_screening.md
 daemons/hams_local_relay/docs/stories/relay_function_anchors_updater_check_and_relaunch.md
 daemons/hams_local_relay/docs/stories/relay_function_anchors_webrtc_candidates.md
 daemons/hams_local_relay/docs/stories/relay_hub_runtime.md
-daemons/hams_local_relay/docs/stories/relay_station_home_assistant.md
 daemons/hams_local_relay/tools/audio_enum_probe/README.md
 daemons/hams_simulated_bots/docs/stories/hams_simulated_bots_function_anchors_10.md
 daemons/hams_simulated_bots/docs/stories/hams_simulated_bots_function_anchors_11.md
