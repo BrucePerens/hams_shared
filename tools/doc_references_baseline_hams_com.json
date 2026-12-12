@@ -400,7 +400,6 @@
  "docs/explain/part97-compliance.md|path|night_shift_todo/medium/explain-part97-compliance-map-.md",
  "docs/explain/platform-base-and-web-security.md|path|models/geo_procedures.py",
  "docs/explain/platform-base-and-web-security.md|path|night_shift_todo/high/explain-06-platform-base-and-web-security.md",
- "docs/explain/platform-base-and-web-security.md|path|sitemap.xml",
  "docs/explain/privacy-and-minors.md|path|night_shift_todo/medium/explain-privacy-and-minors-statement-.md",
  "docs/explain/security.md|adr|ADR 0002",
  "docs/explain/security.md|config|pager.check.write",
@@ -657,6 +656,5 @@
  "ingest/docs/stories/ingest_practice_exam.md|path|symbols/plainclothes/",
  "ingest/docs/stories/ingest_small_tools.md|path|review.html",
  "ingest/docs/stories/ingest_small_tools.md|path|tmp/component_cards_inventory.json",
- "reference/ambe/imbe.rs/docs/stories/imbe_data_structures_01.md|path|kchmck/imbe.rs",
- "theme_hams/docs/FEATURES.md|path|night_shift_todo/low/literal-hex-colours-outside-the-tokens-6f3a9c21.md"
+ "reference/ambe/imbe.rs/docs/stories/imbe_data_structures_01.md|path|kchmck/imbe.rs"
 ]
