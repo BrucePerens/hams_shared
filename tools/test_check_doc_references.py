@@ -77,6 +77,10 @@ class PathTests(unittest.TestCase):
         text = "`/etc/x.conf` `~/a.py` `https://x.y/z.py` `tools/*.py` `<dir>/a.py` `x.py` `--flag.py` `notes.txt`\n"
         self.assertEqual(self.tree.check(text), [])
 
+    def test_a_number_stand_in_is_a_placeholder_but_a_real_name_is_still_missing(self):
+        self.assertEqual(self.tree.check("`chapters/NNNN.json` `chapter_N.html`\n"), [])
+        self.assertEqual(self.tree.check("`chapters/intro.json`\n"), [("path", "chapters/intro.json")])
+
     def test_a_link_is_resolved_against_the_document(self):
         self.assertEqual(self.tree.check("[o](other.md) [o](../tools/run.py) [x](https://x.y) [s](/site/page)\n"), [])
         self.assertEqual(self.tree.check("[o](missing.md)\n"), [("path", "missing.md")])
