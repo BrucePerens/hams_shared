@@ -43,6 +43,8 @@ ALLOWED_WITHOUT_SHIELD_OR_LOGIN = {
     ("ham_logbook", "qso"): "Cloudlog-compatible API, authenticated with the member's API key, rate limited per key",
     ("ham_logbook", "auth"): "Cloudlog-compatible API, authenticated with the member's API key",
     ("ham_logbook", "station_info"): "Cloudlog-compatible API, authenticated with the member's API key",
+    ("ham_logbook", "lookup"): "keyed callbook lookup, authenticated with the member's API key, rate limited per key",
+    ("ham_logbook", "qrz"): "QRZ-style callbook lookup: login with the member's API key, then a session token; lookups rate limited per key",
     ("ham_onboarding", "cert_login_start"): "client-certificate sign-in: mints a nonce into the visitor's own session, per-address limit",
     ("ham_onboarding", "cert_login_complete"): "client-certificate sign-in: consumes the one-time token (verify_cert_login_token)",
     ("ham_rig_reports", "post_report"): "anonymous relay rig report: JSON only, size capped, validated, rate limited in Redis",
