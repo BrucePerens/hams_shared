@@ -171,8 +171,12 @@ the short `locked` sections. Retry safety: a repeated call joins a fresh batch.
 ### `batch_queue:tree_parent`
 `tree_parent(kind, repo_name, pid, start, suffix, environ)` returns the directory
 `<HAMS_BATCH_TREE_DIR or ~/workspace/tmp>/batch_<kind>_<repo>_<pid>-<start><suffix>` that holds one combined tree
-(`<parent>/<repo_name>`). The parent holds nothing else so the linters' "sibling beside the repository" lookup finds no
-stray neighbour. The name carries the creator's pid and start time so `reap_orphan_trees` can tell an orphan.
+(`<parent>/<repo_name>`). The parent holds no other agent's tree, so the linters' "sibling beside the repository" lookup
+finds no stray neighbour. The name carries the creator's pid and start time so `reap_orphan_trees` can tell an orphan.
+
+### `batch_queue:link_siblings`
+`link_siblings(repo, dest)` puts a link to the other of hams_com / hams_open (the checkout beside `repo`) beside the tree
+`dest`, because tests read `../hams_open` from hams_com. Nothing for other repositories.
 
 ### `batch_queue:build_combined_tree`
 `build_combined_tree(repo, base, members, dest, run)` runs `git worktree add --detach dest base` from `repo`, then merges
