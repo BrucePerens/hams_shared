@@ -56,7 +56,7 @@ that adds, removes or changes the way the relay uses an external program, or bum
 | Program | Role | Version or pin | Watched |
 |---|---|---|---|
 | kopia | backups | v0.23.1 (`binary_manifest.json`) | yes |
-| etcd | coordination | v3.7.3 (`binary_manifest.json`) | yes |
+| etcd | coordination | v3.7.4 (`binary_manifest.json`) | yes |
 | cloudflared | tunnel | 2026.10.7 (`binary_manifest.json`) | yes |
 | Odoo, PostgreSQL, Redis, RabbitMQ, Node, Go, Chrome or Chromium with Playwright | production and the test runners | see `hams_shared/tools/provision_build_host.sh`, `requirements-test.txt` and `docs/runbooks/TEST_RUNNERS.md` | pip-audit and package updates |
 
