@@ -940,6 +940,19 @@ class TreeTests(unittest.TestCase):
         self.assertNotIn(dest, git(self.work, "worktree", "list"))
         bq.remove_tree(self.work, dest)  # twice is fine
 
+    # Tests [@ANCHOR: batch_queue:link_siblings]
+    def test_the_sibling_checkout_is_linked_beside_the_tree_and_survives_its_removal(self):
+        sibling = os.path.join(os.path.dirname(self.work), "hams_open")
+        os.mkdir(sibling)
+        with open(os.path.join(sibling, "keep.txt"), "w") as out:
+            out.write("keep")
+        dest = os.path.join(self.tmp, "parent", "hams_com")
+        self.assertIsNotNone(bq.build_combined_tree(self.work, "origin/main", [], dest)["head"])
+        self.assertEqual(os.path.realpath(os.path.join(self.tmp, "parent", "hams_open")), os.path.realpath(sibling))
+        bq.remove_tree(self.work, dest)
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "parent")))
+        self.assertTrue(os.path.exists(os.path.join(sibling, "keep.txt")))
+
     def test_bad_base_reports_an_error(self):
         dest = os.path.join(self.tmp, "p", "hams_demo")
         built = bq.build_combined_tree(self.work, "no-such-ref", [], dest)
