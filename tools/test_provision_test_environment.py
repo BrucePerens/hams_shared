@@ -629,14 +629,14 @@ class HomeAccessTests(unittest.TestCase):
         return run, report
 
     def test_a_private_home_gets_a_traverse_only_entry_for_odoo(self):
-        run, report = self._go("/home/ai", 0o700)
-        self.assertEqual(run.calls, [["setfacl", "-m", "u:odoo:--x", "/home/ai"]])
+        run, report = self._go("/users/ai", 0o700)
+        self.assertEqual(run.calls, [["setfacl", "-m", "u:odoo:--x", "/users/ai"]])
         self.assertEqual(len(report.changes), 1)
 
     def test_open_homes_existing_entries_plan_and_root_change_nothing(self):
-        for args in (("/home/ai", 0o755), ("/home/ai", 0o700, "user:odoo:--x\n"), ("/root", 0o700)):
+        for args in (("/users/ai", 0o755), ("/users/ai", 0o700, "user:odoo:--x\n"), ("/root", 0o700)):
             self.assertEqual(self._go(*args)[0].calls, [])
-        self.assertEqual(self._go("/home/ai", 0o700, plan=True)[0].calls, [])
+        self.assertEqual(self._go("/users/ai", 0o700, plan=True)[0].calls, [])
 
 
 class GitIdentityTests(unittest.TestCase):
@@ -769,8 +769,8 @@ class MlAssetsTests(unittest.TestCase):
     def test_odoo_can_read_asks_as_odoo(self):
         with patch.object(pte.os, "geteuid", return_value=0), \
                 patch.object(pte.subprocess, "run", return_value=subprocess.CompletedProcess([], 1)) as probe:
-            self.assertFalse(pte.odoo_can_read("/home/ai/x"))
-        self.assertEqual(probe.call_args[0][0][-3:], ["test", "-r", "/home/ai/x"])
+            self.assertFalse(pte.odoo_can_read("/users/ai/x"))
+        self.assertEqual(probe.call_args[0][0][-3:], ["test", "-r", "/users/ai/x"])
         self.assertIn("runuser", probe.call_args[0][0])
 
     def test_a_failed_verification_of_an_existing_manifest_stops_provisioning(self):
