@@ -484,13 +484,30 @@ def _git(repo, *args, run=subprocess.run):
 # [@ANCHOR: batch_queue:tree_parent]
 def tree_parent(kind, repo_name, pid=None, start=None, suffix="", environ=None):
     """Directory that will hold one combined tree: ``<HAMS_BATCH_TREE_DIR or ~/workspace/tmp>/
-    batch_<kind>_<repo>_<pid>-<start><suffix>``. It holds nothing else, so the linters' "sibling
-    checkout beside the repository" lookup finds no stray neighbour. The tree is `<parent>/<repo_name>`."""
+    batch_<kind>_<repo>_<pid>-<start><suffix>``. It holds no other agent's tree, so the linters' "sibling
+    checkout beside the repository" lookup finds no stray neighbour. The tree is `<parent>/<repo_name>`, with a
+    link to the sibling checkout beside it (`link_siblings`)."""
     environ = os.environ if environ is None else environ
     pid = os.getpid() if pid is None else pid
     start = lock_queue.proc_start_time(pid) if start is None else start
     base = environ.get("HAMS_BATCH_TREE_DIR") or os.path.join(os.path.expanduser("~"), "workspace", "tmp")
     return os.path.join(base, "batch_%s_%s_%d-%s%s" % (kind, repo_name, pid, start, suffix))
+
+
+# [@ANCHOR: batch_queue:link_siblings]
+def link_siblings(repo, dest):
+    """Put a link to the other of hams_com / hams_open (the checkout beside `repo`) beside the tree `dest`, as an agent
+    worktree has: tests read `../hams_open` from hams_com, and without it they fail only in batch trees. Nothing for
+    other repositories. `remove_tree` removes the link, never what it points to."""
+    name = os.path.basename(dest)
+    pair = ("hams_com", "hams_open")
+    if name not in pair:
+        return
+    other = pair[1 - pair.index(name)]
+    checkout = os.path.join(os.path.dirname(os.path.abspath(repo)), other)
+    link = os.path.join(os.path.dirname(dest), other)
+    if os.path.isdir(checkout) and not os.path.lexists(link):
+        os.symlink(checkout, link)
 
 
 # [@ANCHOR: batch_queue:build_combined_tree]
@@ -504,6 +521,7 @@ def build_combined_tree(repo, base, members, dest, run=subprocess.run):
     added = _git(repo, "worktree", "add", "--detach", dest, base, run=run)
     if added.returncode != 0:
         return {"merged": [], "conflicted": [], "head": None, "error": (added.stderr or added.stdout).strip()}
+    link_siblings(repo, dest)
     merged, conflicted, seen = [], [], set()
     for member in members:
         if member["tip"] in seen:
