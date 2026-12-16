@@ -209,7 +209,7 @@ session.
 
 ## 42. The Real-Hardware Test Exposure Trap (ALSA/Audio Devices)
 **The Trap:** Mirroring an existing pattern that wires real hardware detection into a daemon call
-site (e.g. copying `winlink.rs`'s `detect_radio_audio_device()` into `ardop.rs`'s `spawn_ardopcf`
+site (e.g. copying `winlink.rs`'s `detect_radio_audio_device()` into ardop.rs's `spawn_ardopcf`
 call, replacing a hardcoded `"null"` device) can make an *already-existing* integration test that
 exercises that exact call path open the dev box's real speaker/microphone and play a real, audible
 signal — confirmed directly on this project (`ardopcf`'s ARDOP handshake tones), with PipeWire's own
