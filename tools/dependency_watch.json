@@ -25,9 +25,9 @@
     "repo": "Rhizomatica/mercury",
     "mode": "branch",
     "branch": "mercuryv2",
-    "pinned": "2433fa0d2141af4671b5b0d0391566667720c1c5",
+    "pinned": "c283ef4d68cbc2624d1533efa3297bb51e306795",
     "pinned_via": "test oracle only: hams_open daemons/ham_digital_modes oracle tests run against this tree (never built, shipped or downloaded by the relay product; the relay's own Mercury-compatible modem is Rust code)",
-    "notes": "Tracked as a TEST ORACLE for our own Rust Mercury-compatible modem. Pin moved 2026-12-05 to the v1.9.27 tag (2433fa0d) (connect minor 3, PSK3/PSKC); oracle diffs run against this tree. The relay no longer builds, patches, ships or downloads upstream Mercury (hams_com #13510, #13569)."
+    "notes": "Tracked as a TEST ORACLE for our own Rust Mercury-compatible modem. Pin moved 2026-12-15 from the v1.9.27 tag (2433fa0d) to mercuryv2 HEAD c283ef4d (378 commits on; latest release tag v1.9.28). Oracle run against it (hams_com daemons/hams_local_relay/tools/mercury_oracle): MFSK floor and PSK3/PSKC 0 differences; OFDM modes same as at 1.9.27 (QAM16C2W TX 1761 LSB difference and the seed-dependent QAM16N2 0.1 s drop case both reproduce at 2433fa0d, so not from the bump); arq_diff.py shows real divergence from carousel changes upstream since 1.9.27 (rung 7 / 64-QAM off by default, m_watch keydown instead of our PATTERN, BIND PSK3, callee linger, diversity, connect-minor wrap for 2.0): our core follows 1.9.27 wire behaviour, not a bug on our side; porting is a separate task. Previous: pin moved 2026-12-05 to the v1.9.27 tag (2433fa0d) (connect minor 3, PSK3/PSKC). The relay no longer builds, patches, ships or downloads upstream Mercury (hams_com #13510, #13569)."
   },
   "ka9q-radio": {
     "repo": "ka9q/ka9q-radio",
