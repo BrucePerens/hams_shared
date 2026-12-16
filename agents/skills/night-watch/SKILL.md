@@ -491,7 +491,7 @@ needs this same `docker run ... chmod` step after it, not just after job-level `
   Two failure shapes the first native runs hit (2026-09-14), worth recognizing immediately:
   (1) **Non-root cleanup.** Unlike the root-in-container legs, the Pi leg runs as `ai`, so anything
   that creates read-only files (Go's module cache is the known case) breaks a plain `rm -rf`.
-  `install_relay_runtime_deps.sh` now builds with `-modcacherw` and `chmod -R u+w`s before cleanup.
+  install_relay_runtime_deps.sh now builds with `-modcacherw` and `chmod -R u+w`s before cleanup.
   (2) **The firewall drops, it doesn't reject**, so a connection to a blocked port hangs until the
   caller's timeout instead of failing fast. Relay tests must never dial live outside services on
   non-web ports. The winlink tests used pat's `telnet` alias, which dials the real Winlink CMS on
@@ -650,7 +650,7 @@ needs this same `docker run ... chmod` step after it, not just after job-level `
   workflow runs on `ubuntu-latest` and is unaffected, so a green run there says nothing about the
   hams_com one.
 - **The relay's transport-tool install scripts build pinned commits** (since 2026-09-15). Both
-  `daemons/hams_local_relay/install_relay_runtime_deps.sh` and `install_relay_runtime_deps_rpm.sh`
+  daemons/hams_local_relay/install_relay_runtime_deps.sh and install_relay_runtime_deps_rpm.sh
   fetch `MERCURY_COMMIT`/`ARDOPCF_COMMIT` exactly. The Debian script also has
   `HAMLIB_VERSION`/`HAMLIB_SHA256`. Before that, both scripts cloned the moving branch HEAD and
   ignored `dependency_watch.json`, so CI built whatever upstream pushed that hour. That is how the
@@ -666,7 +666,7 @@ needs this same `docker run ... chmod` step after it, not just after job-level `
   API belongs in the probe (`hamlib_probe.c` heredoc). On amd64 a second probe checks the default
   compiler for `_mm256_loadu2_m128i` (GCC >= 10, used by mercury's vendored RaptorQ) and builds
   mercury with `CC=gcc-10` on Ubuntu 20.04 (GCC 9.4). To reproduce a transport-tools CI leg, run
-  `install_debian_deps.sh` then `install_relay_runtime_deps.sh` in a `docker run --rm
+  `install_debian_deps.sh` then install_relay_runtime_deps.sh in a `docker run --rm
   --cpuset-cpus ... ubuntu:<version>` container (install `sudo git curl ca-certificates
   build-essential` first). That reproduced both 20.04 failures locally.
 - **`Swatinem/rust-cache` doesn't include the job container in its cache key.** The automatic key is
@@ -698,7 +698,7 @@ needs this same `docker run ... chmod` step after it, not just after job-level `
   (pkg-config, cmake, autotools) listed itself, plus host `libhamlib-utils`. Without that package,
   build.rs bakes an empty rig model table into the armv7 binary, and the build still succeeds.
 - **The ubuntu:20.04 relay leg links Hamlib 3.3, not 4.x.** Ubuntu 20.04's libhamlib is 3.3.
-  `install_relay_runtime_deps.sh` builds static 4.7.2 only for mercury, and the relay itself
+  install_relay_runtime_deps.sh builds static 4.7.2 only for mercury, and the relay itself
   still links the distribution library. So relay code and tests must stick to what 3.3 has.
   Three differences surfaced on 2026-09-15, the first time that leg reached Run Tests:
   (1) `rig_get_conf2` doesn't exist, and not in Ubuntu 22.04's 4.3.1 either (the 22.04 leg hit
@@ -707,20 +707,20 @@ needs this same `docker run ... chmod` step after it, not just after job-level `
   `rig_get_conf` with a buffer of at least 128 bytes.
   (2) Rig model numbers are `backend*100+n` (IC-7300 = 373), not 4.x's `backend*1000+n` (3073).
   build.rs bakes the matching table, so tests take the number from
-  `hamlib::linked_hamlib_model_id(backend, n)` (and its `..._ic7300_...`/`..._ft847_...` wrappers)
+  hamlib::linked_hamlib_model_id(backend, n) (and its `..._ic7300_...`/`..._ft847_...` wrappers)
   instead of a literal. **Any bare model-id literal in relay test code is wrong by construction**
   -- it can only be right on one side of the 3.x/4.x split. A second instance surfaced on
   2026-09-16 (run 35034581568, job 104614049499) after the first was fixed: the FT-847 in
   `set_ptt_returns_promptly_when_the_serial_port_is_wedged` was written `1001`, which is 101 on
-  3.3, so `rig_init()` returned NULL and the test panicked with "Failed to allocate Hamlib RIG
+  3.3, so rig_init() returned NULL and the test panicked with "Failed to allocate Hamlib RIG
   memory context". When a 20.04 test failure mentions that message, check the model id first.
   A `rigctl --list | grep <model>` in a throwaway `ubuntu:20.04` container resolves the real
   number in under a minute, without building anything. Fixed in hams_com `339ab491`.
   (3) The dummy rotator's azimuth range is -180..180 (also in 4.3.1), not -180..450 (4.6.2+).
   Distribution Hamlib versions: Ubuntu 20.04 3.3, 22.04 4.3.1, 24.04 4.5.5, Debian 12 4.5.4.
   Each release's source tarball is on Hamlib's GitHub releases page, for checking API questions.
-  (4) Hamlib 4.3.1's dummy rig stores `rig_set_split_freq()` in a side field that
-  `rig_get_split_freq(rig, VFO_B)` never reads, because that call reads VFO B through `get_freq`.
+  (4) Hamlib 4.3.1's dummy rig stores rig_set_split_freq() in a side field that
+  rig_get_split_freq(rig, VFO_B) never reads, because that call reads VFO B through `get_freq`.
   The split-TX safety test therefore sets VFO B's frequency too. Upstream fixed the dummy by
   4.5.5. The relay's `get_tx_freq()` is correct for real radios.
   (5) Hamlib's CW queue (`fifo_morse`, `resetFIFO`) and the dummy backend's `stop_morse` both
@@ -735,23 +735,23 @@ needs this same `docker run ... chmod` step after it, not just after job-level `
   reading against a later `df`. Check `df -h /var` before blaming code.
   To check a 3.3 question, the 3.3 source tarball is on the Hamlib GitHub releases page (tag
   `3.3`). A full `cargo test` for this leg runs in an `ubuntu:20.04` container: install
-  `install_debian_deps.sh` and `install_relay_runtime_deps.sh`, then run cargo with a scratch
+  `install_debian_deps.sh` and install_relay_runtime_deps.sh, then run cargo with a scratch
   `CARGO_TARGET_DIR`. The build takes about 7 minutes, the tests about 5.
 - **Ubuntu 22.04's Hamlib 4.3.1 registers only the FIRST rig backend a process asks for**, unless
-  `rig_load_all_backends()` is called first. This is a *different* bug from the model-id split
-  above, and it looks exactly like it in a log -- both surface as `rig_init()` returning NULL and
+  rig_load_all_backends() is called first. This is a *different* bug from the model-id split
+  above, and it looks exactly like it in a log -- both surface as rig_init() returning NULL and
   the relay's own "Failed to allocate Hamlib RIG memory context". Don't conflate them. Confirmed
   with a throwaway C probe linked against each distribution's own libhamlib, which is the fast way
   to settle any question like this (about two minutes per version, no Rust build): under 4.3.1,
-  `rig_init(1)` (dummy) succeeds and a following `rig_init(1001)` (FT-847) returns NULL with
+  rig_init(1) (dummy) succeeds and a following rig_init(1001) (FT-847) returns NULL with
   `rig_check_backend: rig model 1001 not found and rig count=41`; after one
-  `rig_load_all_backends()`, dummy, FT-847 and IC-7300 all succeed. Version-specific: 3.3 (20.04),
+  rig_load_all_backends(), dummy, FT-847 and IC-7300 all succeed. Version-specific: 3.3 (20.04),
   4.5.4 (Debian 12, the pi500 leg), 4.5.5 (24.04) and the dev box's own 4.6.2 all load a second
   backend on demand, so **only the 22.04 leg can ever catch this, and a green local run proves
-  nothing about it**. Both `rig_load_all_backends()` and `rot_load_all_backends()` exist and return
+  nothing about it**. Both rig_load_all_backends() and rot_load_all_backends() exist and return
   `RIG_OK` on all four versions including 3.3, so calling them is safe everywhere -- check that
   before adding any Hamlib call, since 3.3 predates a lot of the 4.x API. Fixed in hams_com
-  `5983fd93` (`hamlib::load_all_backends_once()`, a `std::sync::Once` called under
+  `5983fd93` (hamlib::load_all_backends_once(), a `std::sync::Once` called under
   `HAMLIB_CALL_LOCK` by both `RadioInterface::new` and `RotatorInterface::new`).
   **When a CI fix comes with a new regression test, prove the test is a guard**: run it once with
   the production fix removed and confirm it fails, in the same container, before committing. The
@@ -1042,7 +1042,7 @@ as needing his judgment.
 3. **When a distribution lacks a tool the relay needs, download and build it from source** in the
    install script, rather than dropping the platform or asking. Pin the exact version or commit,
    verify downloads by checksum or commit hash, and keep build toolchains inside the temporary
-   build directory. Example: `install_relay_runtime_deps.sh` builds pat at the version
+   build directory. Example: install_relay_runtime_deps.sh builds pat at the version
    `dependency_watch.json` pins, with a checksum-pinned official Go toolchain, because Ubuntu 20.04
    has no `pat` package and other distributions ship an outdated one. When pat's pin is bumped,
    update `PAT_VERSION`/`PAT_COMMIT` there too, and the Go version and checksums if pat needs a

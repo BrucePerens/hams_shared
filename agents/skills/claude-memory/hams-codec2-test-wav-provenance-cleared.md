@@ -9,7 +9,7 @@ metadata:
 ---
 
 On hams.com/hams_open, during work on an independent Rust port of Codec2's 3200bps mode
-(`daemons/ham_digital_modes/src/codec2_3200/`), a set of five local 8kHz test WAV files was used to
+(daemons/ham_digital_modes/src/codec2_3200/), a set of five local 8kHz test WAV files was used to
 generate committed test fixtures (`tests/fixtures/codec2_3200/`): `brian_g8sez.wav`,
 `david_vk5dgr.wav`, `k0pfx_mel.wav`, `mooneer.wav`, `peter.wav`. Their filenames match the callsigns
 of the Codec2/FreeDV project's own leadership team -- David Rowe VK5DGR, Mooneer Salem K6AQ, Mel

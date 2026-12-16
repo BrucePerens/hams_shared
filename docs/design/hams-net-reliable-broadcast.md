@@ -1,6 +1,6 @@
 # Reliable broadcast on the hams.com network (design note, draft)
 
-Status: reviewed and ready to merge, 2026-12-04 (review findings folded in; decisions D1 to D11 are Bruce's, built to the recommended answers until he says otherwise). To-do: `night_shift_todo/high/hams-net-reliable-broadcast-crl-first.md` (hams_com).
+Status: reviewed and ready to merge, 2026-12-04 (review findings folded in; decisions D1 to D11 are Bruce's, built to the recommended answers until he says otherwise). To-do: night_shift_todo/high/hams-net-reliable-broadcast-crl-first.md (hams_com).
 Related: `docs/design/hams-ssh-unencrypted.md` (hams_shared PR #1617, the cached-CRL rule), `docs/explain/signing-keys-and-certificates.md` (hams_com, merged; gap G01).
 
 ## Goal and scope
@@ -121,8 +121,8 @@ Not decided: whether routing is built this way at all.
 
 Checked against AREDN source (`github.com/aredn/aredn` and `aredn_packages`, shallow clones at `b28374b`, 2026-12-04):
 
-- OLSR is gone: release notes for the 4.x line say "Babel only routing. OLSR is no longer available." (`RELEASE_NOTES.md`). OLSR had a Basic Multicast Forwarding plugin (`olsrd-mod-bmf`, `net/olsrd/Makefile` in aredn_packages); it went with OLSR.
-- Babel (`net/babel/files/babel.conf`) is a unicast route distributor: it uses the link-local group `ff02::1:6` only for its own protocol messages on each link, and carries IPv4 `10.x` routes with `v4-via-v6 true`; it builds no multicast distribution trees.
+- OLSR is gone: release notes for the 4.x line say "Babel only routing. OLSR is no longer available." (RELEASE_NOTES.md). OLSR had a Basic Multicast Forwarding plugin (`olsrd-mod-bmf`, `net/olsrd/Makefile` in aredn_packages); it went with OLSR.
+- Babel (net/babel/files/babel.conf) is a unicast route distributor: it uses the link-local group `ff02::1:6` only for its own protocol messages on each link, and carries IPv4 `10.x` routes with `v4-via-v6 true`; it builds no multicast distribution trees.
 - The AREDN build config sets `CONFIG_KERNEL_IP_MROUTE=n` (`configs/common.config`), so the kernel has no IPv4 multicast routing, and I found no `smcroute`, `pimd`, `mrouted` or IGMP-proxy package in either repo. I found no IPv6 multicast routing setup either. Conclusion: neither IPv4 nor IPv6 multicast crosses an AREDN hop. The `multicast_to_unicast` options in `node-setup` only change how multicast on a single WiFi segment is sent (release notes: kept on for point-to-point links, off for WiFi).
 - The stock firewall (`files/etc/config/firewall`) accepts at the node itself from the mesh (`wifi` zone) only ping, TCP 2222, TCP 8080 and 80 and UDP 698; I did not read the forwarding rules, so how a mesh peer reaches a UDP port on a relay behind an AREDN node must be tested on a real node (to-do).
 
