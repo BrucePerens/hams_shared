@@ -10,7 +10,7 @@ metadata:
 
 On hams.com/hams_open's `hams_local_relay` daemon, `winlink.rs` already had a real ALSA-detection
 helper, `detect_radio_audio_device()`, wired into the Direwolf (AX.25) spawn path so it picks up a
-real `plughw:CARD,DEVICE` string instead of `"null"`. `ardop.rs`'s `spawn_ardopcf` had a matching,
+real `plughw:CARD,DEVICE` string instead of `"null"`. The ARDOP modem spawn function (`spawn_ardopcf`) had a matching,
 explicitly-documented TODO: its own doc comment said real device routing was "not yet wired here,"
 with `"null"`/`"null"` hardcoded at its one call site in `winlink.rs`'s `handle_winlink_command`.
 
