@@ -45,7 +45,6 @@
  "agents/skills/night-watch/SKILL.md|path|night_watch_review_and_merge.py",
  "agents/skills/night-watch/SKILL.md|path|redis-6379-port-conflict-a3f19c02.md",
  "agents/skills/night-watch/SKILL.md|path|runsvc.sh",
- "agents/skills/night-watch/SKILL.md|path|rustfmt.toml",
  "agents/skills/night-watch/SKILL.md|unit|pi500-runner-jit-loop.service",
  "agents/skills/odoo-development/SKILL.md|path|LLM_LINTER_GUIDE.md",
  "agents/skills/odoo-development/SKILL.md|path|_api.py",
