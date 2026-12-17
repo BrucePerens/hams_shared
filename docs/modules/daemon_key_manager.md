@@ -116,7 +116,7 @@ ODOO_RPC_KEY=12345abcd...
 
 * **key_ownership**: Verified by `COMM_test_key_ownership`
 
-* **documentation_installed**: Verified by `COMM_documentation_installed` `test_documentation_installed`
+* **documentation_installed**: Verified by `test_documentation_installed`
 
 ## Anchor reference
 
@@ -264,11 +264,11 @@ ODOO_RPC_KEY=12345abcd...
 
 ### `COMM_documentation_installed`
 
-**Purpose.** A coverage marker for the `daemon_key_manager` module's documentation-installed check: the module's own documentation lists it as verified by the test anchor `test_documentation_installed`, meaning the module's help pages are expected to be present after installation.
+**Purpose.** A coverage marker: the module lists `data/documentation.html` under `knowledge_docs` in its manifest, and `test_documentation_installed` checks that the guide is loaded as a knowledge article.
 
 **Interface.** There is no function behind this anchor in the open-source tree; it names a behaviour, not a callable, and it takes no arguments and returns nothing.
 
-**Unknown.** No code carrying this tag and no test carrying `test_documentation_installed` exists in `daemon_key_manager`. To-do: either add the install hook and its test, or retire the anchor from the module documentation.
+Tested by `test_documentation_installed` (`daemon_key_manager/tests/test_documentation_installed.py`).
 
 **See also.** `hams_shared/docs/modules/daemon_key_manager.md`.
 
