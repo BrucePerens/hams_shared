@@ -245,7 +245,7 @@ def prune_blank_elements(markup, stats=None):
 
 
 # [@ANCHOR: wp_leftovers:strip_wordpress_leftovers]
-# Verified by [@ANCHOR: test_wp_leftovers:strip_wordpress_leftovers]
+# Verified by [@ANCHOR: test_wordpress_to_odoo:strip_wordpress_leftovers]
 def strip_wordpress_leftovers(markup, stats=None):
     """Removes what WordPress left in stored HTML (or in the body of a QWeb arch): injected scripts, `<!-- wp:... -->`
     block comments, `[caption]` `[gallery]` `[embed]` shortcodes, `wp-*` `size-*` `align*` `has-*` classes (alignment is
@@ -266,7 +266,7 @@ def strip_wordpress_leftovers(markup, stats=None):
 
 
 # [@ANCHOR: wp_leftovers:remove_references]
-# Verified by [@ANCHOR: test_wp_leftovers:remove_references]
+# Verified by [@ANCHOR: test_wordpress_to_odoo:remove_references]
 def remove_references(markup, patterns, stats=None):
     """Removes the links and pictures that point at files the site does not have. `patterns` are regular
     expressions matched inside a `src` or `href` value. A `<figure>` holding such a reference goes whole
