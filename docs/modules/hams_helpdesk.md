@@ -215,7 +215,7 @@ Doc/test id, no function in this module. The module's `__manifest__.py` lists pa
 
 ### `test_05_doc_injection` [@ANCHOR: test_05_doc_injection]
 
-Doc id only: there is no test method of this name in `hams_helpdesk/tests/`; the nearest real test is `test_member_manual_is_a_published_member_article`, which checks that the manifest's member manual becomes a published `knowledge.article`. To-do: either rename that coverage to this id or drop the id from the module documentation. Unknown whether the other manifest pages are covered by any test.
+`hams_helpdesk/tests/test_doc_injection.py` (method `test_05_doc_injection`) checks that every page listed under `knowledge_docs` exists on disk and is loaded as a knowledge article. The member manual's audience and publication are checked by `test_member_manual_is_a_published_member_article`.
 
 ### `helpdesk_multi_website` [@ANCHOR: helpdesk_multi_website]
 
