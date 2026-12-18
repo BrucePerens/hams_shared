@@ -176,7 +176,8 @@ finds no stray neighbour. The name carries the creator's pid and start time so `
 
 ### `batch_queue:link_siblings`
 `link_siblings(repo, dest)` puts a link to the other of hams_com / hams_open (the checkout beside `repo`) beside the tree
-`dest`, because tests read `../hams_open` from hams_com. Nothing for other repositories.
+`dest`, because tests read `../hams_open` from hams_com. A hams_shared tree (`hams_shared_wt`) gets both hams_open and hams_com, because
+its tests read both. Nothing for other repositories.
 
 ### `batch_queue:build_combined_tree`
 `build_combined_tree(repo, base, members, dest, run)` runs `git worktree add --detach dest base` from `repo`, then merges

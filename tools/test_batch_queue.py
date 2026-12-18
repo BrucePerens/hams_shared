@@ -953,6 +953,17 @@ class TreeTests(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(self.tmp, "parent")))
         self.assertTrue(os.path.exists(os.path.join(sibling, "keep.txt")))
 
+    # Tests [@ANCHOR: batch_queue:link_siblings]
+    def test_a_hams_shared_tree_gets_both_checkouts_linked_beside_it(self):
+        root = os.path.join(self.tmp, "ws", "hams_open")
+        for path in (os.path.join(root, "hams_shared"), os.path.join(self.tmp, "ws", "hams_com")):
+            os.makedirs(path)
+        dest = os.path.join(self.tmp, "parent", "hams_shared_wt")
+        os.makedirs(dest)
+        bq.link_siblings(os.path.join(root, "hams_shared"), dest)
+        self.assertEqual(os.path.realpath(os.path.join(self.tmp, "parent", "hams_open")), os.path.realpath(root))
+        self.assertEqual(os.path.realpath(os.path.join(self.tmp, "parent", "hams_com")), os.path.realpath(os.path.join(self.tmp, "ws", "hams_com")))
+
     def test_bad_base_reports_an_error(self):
         dest = os.path.join(self.tmp, "p", "hams_demo")
         built = bq.build_combined_tree(self.work, "no-such-ref", [], dest)

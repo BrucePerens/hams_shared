@@ -497,17 +497,22 @@ def tree_parent(kind, repo_name, pid=None, start=None, suffix="", environ=None):
 # [@ANCHOR: batch_queue:link_siblings]
 def link_siblings(repo, dest):
     """Put a link to the other of hams_com / hams_open (the checkout beside `repo`) beside the tree `dest`, as an agent
-    worktree has: tests read `../hams_open` from hams_com, and without it they fail only in batch trees. Nothing for
-    other repositories. `remove_tree` removes the link, never what it points to."""
+    worktree has: tests read `../hams_open` from hams_com, and without it they fail only in batch trees. For a hams_shared
+    tree (`hams_shared_wt`) both are linked, because its tests read hams_open and hams_com. Nothing for other repositories. `remove_tree` removes the link, never what it points to."""
     name = os.path.basename(dest)
-    pair = ("hams_com", "hams_open")
-    if name not in pair:
+    root = os.path.dirname(os.path.abspath(repo))
+    if name == "hams_shared_wt":
+        # A hams_shared tree: `repo` is hams_open/hams_shared, so both checkouts are links beside the tree.
+        wanted = {"hams_open": root, "hams_com": os.path.join(os.path.dirname(root), "hams_com")}
+    elif name in ("hams_com", "hams_open"):
+        other = "hams_open" if name == "hams_com" else "hams_com"
+        wanted = {other: os.path.join(root, other)}
+    else:
         return
-    other = pair[1 - pair.index(name)]
-    checkout = os.path.join(os.path.dirname(os.path.abspath(repo)), other)
-    link = os.path.join(os.path.dirname(dest), other)
-    if os.path.isdir(checkout) and not os.path.lexists(link):
-        os.symlink(checkout, link)
+    for other, checkout in wanted.items():
+        link = os.path.join(os.path.dirname(dest), other)
+        if os.path.isdir(checkout) and not os.path.lexists(link):
+            os.symlink(checkout, link)
 
 
 # [@ANCHOR: batch_queue:build_combined_tree]
