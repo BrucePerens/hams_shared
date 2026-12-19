@@ -10,9 +10,13 @@ the crates in TEST_CRATES (repository-relative paths, in either repository). Und
 clippy and fmt.
 
 Not listed, on purpose (add a crate here once it needs no hardware and finishes in minutes):
-  * daemons/hams_local_relay, hams_relay_bridge, shack_console: the relay release gate (relay_release_gate.py) and the "relay structural tests" step.
+  * daemons/hams_local_relay, hams_relay_bridge: the relay release gate (relay_release_gate.py) and the "relay structural tests" step.
   * daemons/hams_data_relay (needs Redis), hams_simulated_band: build-server-daemons.yml.
   * daemons/ham_digital_modes: its DSP simulations take over 25 minutes in a debug build.
+  * Not run by any merge check (CI workflows only): the nightly layout-stability job of shack-console-node-tests.yml (real Chrome, about 15 minutes),
+    the browser tests (they need Chrome), and build-relay.yml, build-server-daemons.yml, test-jetson.yml and the pi500 smoke (containers, cross builds,
+    ARM and hardware legs). The console's Node tests run in the lint ("console node tests", step 51d) and its integration tests here (shack_console,
+    one `integration` binary, which includes the bundle_tests the workflow runs).
   * fuzz crates, hams_local_relay/tools/* (audio hardware probes), ham_digital_modes' riscv32 and codegen-check crates: no host tests.
 """
 
@@ -30,6 +34,7 @@ TEST_CRATES = (
     "daemons/hams_modem_vara_recordings",
     "daemons/lime_vusb",
     "daemons/loupedeck_ct",
+    "daemons/shack_console",
     "daemons/shack_console/hams_core",
     "reference/ambe/imbe.rs",
     "daemons/bench_mcp",

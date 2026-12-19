@@ -32,6 +32,7 @@ class CommandTests(unittest.TestCase):
                 chk.test_command(crate), ["cargo", "test", "--release", "--", "--test-threads", "2"]
             )
         self.assertIn("daemons/radioctl/models/tx_protocol", chk.TEST_CRATES)
+        self.assertIn("daemons/shack_console", chk.TEST_CRATES)
 
     def test_list_entries_are_relative_and_unique(self):
         self.assertEqual(len(set(chk.TEST_CRATES)), len(chk.TEST_CRATES))
