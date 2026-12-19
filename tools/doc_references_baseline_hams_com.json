@@ -371,7 +371,6 @@
  "docs/design/SIMULATED_BAND_MODES.md|path|cw_decoder.js",
  "docs/design/dns_experiments/E7_E9_inventory.md|path|hams-com-inbound-mail/incoming/",
  "docs/design/dns_experiments/E8_code_assumptions.md|path|pager_duty/daemon/check_cloudflare_token_expiry.py",
- "docs/explain/authentication-and-privilege-boundary.md|path|night_shift_todo/high/explain-02-authentication-and-privilege-boundary.md",
  "docs/explain/browser-console.md|path|console_assets.rs",
  "docs/explain/browser-console.md|path|night_shift_todo/high/explain-05-browser-console-ham-shack-and-shack-console.md",
  "docs/explain/browser-console.md|path|src/bin/",
