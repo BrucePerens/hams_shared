@@ -33,7 +33,8 @@ pattern search never lists the searcher, its ancestors or its descendants. Pure 
 Refused always (exit 3, no flag overrides it except `--i-am-the-owner-and-checked` for the caller's own recorded job): a process of
 another user, root or postgres; any command containing postgres, postmaster, redis-server, rabbitmq, beam.smp, epmd, systemd, sshd,
 gdm, gnome or claude-desktop; the claude application; a test.py run outside the caller's own worktree; a chrome of a test run
-outside the caller's own TMPDIR; pid 1; the caller's own ancestry. Full documentation of every function: tools/README.md
+outside the caller's own TMPDIR and outside /tmp/hams-headless-<uid> (the automation root,
+Bruce 2026-12-11); pid 1; the caller's own ancestry. Full documentation of every function: tools/README.md
 "Watching and stopping processes (`agent_procs.py`)".
 """
 
@@ -384,7 +385,8 @@ def protected_reason(info, caller_uid=None, worktree=None, tmpdir=None, family=(
     worktree root (see `caller_worktree`); `tmpdir` the caller's `TMPDIR` (`None`: every chrome is protected); `family` pids of
     the caller's ancestry. Returns a sentence naming the rule. The rules are in the module docstring; they are checked in the
     order: pid 1 and ancestry, other users and system accounts, protected program names, the claude application, test.py
-    outside the worktree, chrome outside the TMPDIR."""
+    outside the worktree, chrome outside the TMPDIR and outside `/tmp/hams-headless-<caller_uid>` (the automation root, Bruce
+    2026-12-11: a chrome whose `--user-data-dir` is under it is reapable)."""
     caller_uid = os.getuid() if caller_uid is None else caller_uid
     haystack = (info.comm + " " + " ".join(info.argv)).lower()
     base = os.path.basename(info.argv[0]).lower()
@@ -404,8 +406,13 @@ def protected_reason(info, caller_uid=None, worktree=None, tmpdir=None, family=(
     if "test.py" in haystack and not is_under(info.cwd, worktree):
         return "it is a test.py run that is not under the caller's own worktree"
     if "chrome" in haystack or "chromium" in haystack:
-        if not tmpdir or not (is_under(chrome_data_dir(info.argv), tmpdir) or is_under(info.cwd, tmpdir)):
-            return "it is a chrome/chromium that is not under the caller's own TMPDIR"
+        data_dir = chrome_data_dir(info.argv)
+        # Bruce 2026-12-11: our headless test Chrome runs under /tmp/hams-headless-<uid>/<unique>, so it is reapable even when
+        # orphaned; a user's browser (any other profile directory) stays protected.
+        if is_under(data_dir, f"/tmp/hams-headless-{caller_uid}"):
+            return None
+        if not tmpdir or not (is_under(data_dir, tmpdir) or is_under(info.cwd, tmpdir)):
+            return "it is a chrome/chromium that is not under the caller's own TMPDIR or /tmp/hams-headless-<uid>"
     return None
 
 
