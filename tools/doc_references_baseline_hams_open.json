@@ -67,7 +67,6 @@
  "daemons/ham_digital_modes/src/ambe/float/ambe_plus_2/AMBE_PLUS_2_NOTES.md|path|src/ambe_plus_2/",
  "daemons/ham_digital_modes/tests/fixtures/osr_speech/README.md|path|src/ambe_dstar/",
  "daemons/radioctl/README.md|path|_43.md",
- "daemons/radioctl/README.md|path|docs/stories/radioctl_function_anchors_NN.md",
  "daemons/radioctl/README.md|path|tests/transcripts/",
  "daemons/radioctl/docs/DESIGN.md|function|spawn_subscriber()",
  "daemons/radioctl/docs/DESIGN.md|function|without_polling()",

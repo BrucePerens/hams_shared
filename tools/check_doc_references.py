@@ -268,6 +268,8 @@ def path_candidate(span):
         return None
     if token.startswith(EXTERNAL_PREFIXES) or re.search(r"\.\.\.|//", token):
         return None
+    if re.search(r"N{2,}|(?:^|[_-])N(?:[_.-]|$)", os.path.basename(token)):
+        return None  # a number stand-in: `chapters/NNNN.json`, `chapter_N.html`
     if len(os.path.splitext(os.path.basename(token))[0]) < 2 and not token.endswith("/"):
         return None  # `x.py`, `a.md`: an example name
     if token.endswith("/"):
