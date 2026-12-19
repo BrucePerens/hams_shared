@@ -10,7 +10,7 @@ that adds, removes or changes the way the relay uses an external program, or bum
 
 | Program | Role | Platforms | Obtained | Version or pin | Licence | Watched |
 |---|---|---|---|---|---|---|
-| Mercury (`Rhizomatica/mercury`, branch `mercuryv2`) | test oracle only, never built, shipped or downloaded by the relay | none | not obtained by the product | commit `2433fa0d2141af4671b5b0d0391566667720c1c5` (v1.9.27) | see source tree | yes (branch) |
+| Mercury (`Rhizomatica/mercury`, branch `mercuryv2`) | test oracle only, never built, shipped or downloaded by the relay | none | not obtained by the product | commit `c283ef4d68cbc2624d1533efa3297bb51e306795` (mercuryv2 HEAD 2026-12-15, after v1.9.28) | see source tree | yes (branch) |
 | ka9q-radio `radiod` (`ka9q/ka9q-radio`) | SDR (software-defined radio) front end of the shared receiver | Linux (Pi, servers) | installed by the operator at `/usr/local/sbin/radiod`; the relay ships `hams-radiod@.service` and an install script only | reviewed and fuzzed at commit `8c50dbbe9958c59a24e392fa1785501350e833f9` | GPL-3.0 | yes (branch `main`; held, see `dependency_watch.json`) |
 | `rtl_tcp` (osmocom rtl-sdr) | RTL-SDR (a low-cost USB software-defined radio receiver) IQ source for the shared receiver | Linux | installed by the operator from the distribution `rtl-sdr` package; the relay only starts it | distribution package | GPL-2.0+ | no |
 | `rigctl` / `rigctld` (Hamlib) | radio capability dump; network rig control in tests | all | with Hamlib | Debian 13 package 4.6.2-1; Windows static 4.7.2 | LGPL-2.1+ | yes (4.7.2) |
