@@ -618,6 +618,10 @@ class PdnsPublicConfigTests(_TmpDirTestCase):
             fh.write(self._shipped_lua())
         self.assertIn("lua-prequery-script=/opt/hams/etc/pdns-prequery.lua", config)
         config = config.replace("/opt/hams/etc/pdns-prequery.lua", shipped_lua)
+        # The shipped ALIAS resolver is a real one on the internet; the test server gets a closed loopback port.
+        resolver = f"resolver={infra.PDNS_ALIAS_RESOLVER}"
+        self.assertIn(resolver, config)
+        config = config.replace(resolver, "resolver=127.0.0.1:9")
         config_dir = os.path.join(self.tmp, "etc")
         os.makedirs(config_dir)
         with open(os.path.join(config_dir, "pdns-shipped.conf"), "w") as fh:
