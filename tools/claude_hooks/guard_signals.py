@@ -7,7 +7,7 @@ points at tools/agent_procs.py instead (Bruce, 2026-11-08).
 What it denies (after parsing the shell text into commands, so a word inside a quoted string, a commit message, a heredoc of
 data or a `grep` pattern is NOT a command):
   * `kill -9`, `kill -KILL`, `kill -s KILL`, `kill --signal=9`, `os.kill(pid, 9)` in a `python -c`: no SIGKILL by hand.
-  * `pkill`, `killall`, `skill`, `fuser -k`, `systemctl kill`.
+  * `pkill`, `killall`, `skill`, `fuser -k`, `systemctl kill`, `loginctl kill-session`, `loginctl kill-user`.
   * `pgrep -f` / `pgrep --full` (the pattern is matched against every command line, including the shell that holds it; the
     `[x]yz` bracket trick does not help: it matched a PostgreSQL backend). `pgrep` without -f (name only) is allowed.
   * `kill` whose pids are not literal numbers (from `$(...)`, backticks, variables, a pipe): `kill $(pgrep ...)`, `... | xargs kill`;
@@ -503,6 +503,8 @@ def check_command(command, verdict, depth, assigned=None):
         verdict.reasons.append("`fuser -k` kills every process using a file")
     elif name == "systemctl" and "kill" in rest:
         verdict.reasons.append("`systemctl kill` sends signals to a service's processes")
+    elif name == "loginctl" and any(r in ("kill-session", "kill-user") for r in rest):
+        verdict.reasons.append("`loginctl kill-session` and `kill-user` signal every process of a login session or user, this agent and its parents included")
     elif name in SHELLS or name in ("su", "runuser", "sg", "script"):
         script = shell_script(words)
         if script is not None:
