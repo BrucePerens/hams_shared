@@ -1630,8 +1630,7 @@ class ProvisionSystemdOverrideTests(_TmpDirTestCase):
         self.assertIn("Restart=on-failure", lines)
         self.assertIn("RestartSec=5", lines)
 
-    # Bruce, 2026-10-19: the Odoo-side fetchers (ham_base/outbound_signing.py) sign with the odoo account's key.
-    KEY = "/opt/hams/spool/web_bot_auth_keys/odoo/odoo.key"
+    # Bruce, 2026-12-21: Odoo's own fetchers stay unsigned; only the standalone daemons sign, so odoo.service has no key.
 
     def _override_lines(self, environment):
         infra.provision_systemd_override(MagicMock(), {}, environment=environment, dest_dir=self.tmp)
@@ -1650,12 +1649,10 @@ class ProvisionSystemdOverrideTests(_TmpDirTestCase):
         with open(os.path.join(self.override_dir, "override.conf")) as f:
             self.assertNotIn("web_bot_auth", f.read())
 
-    def test_a_production_run_keeps_the_key_lines_and_a_test_run_has_none(self):
-        prod = self._provision_like_provision_environment(is_test=False)
-        self.assertIn(f"Environment=HAMS_WEB_BOT_AUTH_KEY_FILE={self.KEY}", prod)
-        self.assertEqual(len([ln for ln in prod if "web_bot_auth.py ensure-key" in ln]), 1)
-        test = self._provision_like_provision_environment(is_test=True)
-        self.assertFalse([ln for ln in test if "web_bot_auth" in ln.lower()], test)
+    def test_neither_a_production_nor_a_test_run_gives_odoo_a_web_bot_auth_key(self):
+        for is_test in (False, True):
+            lines = self._provision_like_provision_environment(is_test=is_test)
+            self.assertFalse([ln for ln in lines if "web_bot_auth" in ln.lower()], lines)
 
     def test_provision_environment_writes_the_odoo_override_exactly_once(self):
         import inspect
@@ -1663,28 +1660,16 @@ class ProvisionSystemdOverrideTests(_TmpDirTestCase):
         self.assertEqual(source.count("provision_odoo_systemd_override("), 1)
         self.assertNotRegex(source, r'provision_systemd_override\(\s*run_cmd_func,\s*env_vars,\s*environment="(prod|test)"\s*\)')
 
-    def test_the_production_odoo_override_carries_the_web_bot_auth_key_and_creates_it_without_blocking_start(self):
+    def test_the_production_odoo_override_keeps_the_env_validator_and_has_no_web_bot_auth_key(self):
         lines = self._override_lines("prod")
-        self.assertIn(f"Environment=HAMS_WEB_BOT_AUTH_KEY_FILE={self.KEY}", lines)
+        self.assertFalse([ln for ln in lines if "web_bot_auth" in ln.lower()], lines)
         pre = [ln for ln in lines if ln.startswith("ExecStartPre=")]
-        # the existing root env validator is kept, and the key creation comes after it with "-": a failure never stops Odoo
         self.assertTrue(pre[0].startswith("ExecStartPre=+") and "env_validator.py" in pre[0], pre)
-        ensure = [ln for ln in pre if "web_bot_auth.py ensure-key" in ln]
-        self.assertEqual(len(ensure), 1, pre)
-        self.assertTrue(ensure[0].startswith("ExecStartPre=-/usr/bin/python3 /opt/hams/daemons/web_bot_auth.py ensure-key"), ensure)
-        self.assertIn(f"--key-file {self.KEY}", ensure[0])
-        self.assertIn("--jwk-file /opt/hams/spool/web_bot_auth_keys/odoo/odoo.jwk", ensure[0])
-        # the other Environment lines survive the merge
         self.assertIn("Environment=ODOO_RC=/etc/odoo/odoo.conf", lines)
 
     def test_a_test_host_odoo_override_has_no_web_bot_auth_key(self):
         lines = self._override_lines("test")
         self.assertFalse([ln for ln in lines if "WEB_BOT_AUTH" in ln or "web_bot_auth" in ln], lines)
-
-    def test_the_odoo_key_directory_is_inside_the_read_write_grant_the_override_gives_odoo(self):
-        lines = self._override_lines("prod")
-        self.assertIn("ReadWritePaths=/opt/hams/spool", lines)
-        self.assertTrue(self.KEY.startswith("/opt/hams/spool/"))
 
 
 class ProvisionModeEnvFileTests(_TmpDirTestCase):
@@ -7223,8 +7208,9 @@ class WebBotAuthSigningUnitTests(_SafePatchTestCase):
 
     def test_the_publisher_lists_one_jwk_file_per_signing_account(self):
         text = self._unit_text("web.bot.auth.directory.service")
-        # Odoo's own fetchers (ham_base/outbound_signing.py) sign with the odoo account's key, which the publisher lists too.
-        accounts = set(self.SIGNING_UNITS.values()) | {"odoo"}
+        # Odoo's own fetchers do not sign (Bruce, 2026-12-21), so the odoo account has no key and is not listed.
+        accounts = set(self.SIGNING_UNITS.values())
+        self.assertNotIn("web_bot_auth_keys/odoo/", text)
         for account in accounts:
             with self.subTest(account=account):
                 self.assertIn(f"--jwk-file {WEB_BOT_AUTH_KEY_ROOT}/{account}/{account}.jwk", text)
