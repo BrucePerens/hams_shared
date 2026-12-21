@@ -25,6 +25,7 @@ pattern search never lists the searcher, its ancestors or its descendants. Pure 
                           capped at 6G, 24G when the command has `cargo`, `rustc` or `run_linters.py` (which also gets 5400 s), none for `cycle_run.py`/`round_gate.py` (`--mem-max none`: no cap; systemd-run --user scope, else ulimit -v); a timeout stops
                           the whole process group (exit 124, reason `timeout` in the record); the command dies with its wrapper
     agent_procs.py jobs   [--json]                         shows each job's timeout and memory cap
+    agent_procs.py cpu-status                              box load, running agent/gate jobs, CPU weights (jobs run in a scope with CPUWeight 20; the gate's 400)
     agent_procs.py reap   [--min-age S] [--apply] [--force]   your orphans: cwd a deleted path under /storage/agent_work, or
                           parent the systemd user manager and cwd under it, older than 900 s; dry run unless --apply
     agent_procs.py stop   NAME [--grace S] [--force]          SIGTERM the job's process group; SIGKILL only with --force
@@ -78,6 +79,11 @@ LINT_DRIVERS = ("run_linters.py", "merge_pr.py")
 # cycle_run.py and round_gate.py start the gate shards (postgres, browsers, xdist) and the lint as uncapped jobs, which stay in the
 # orchestrator's scope: under the 6G default the scope's OOM policy stopped round 145 with SIGTERM (exit 143) on 2026-11-17. No cap.
 ORCHESTRATORS = ("cycle_run.py", "round_gate.py")
+# CPU shares (systemd CPUWeight, cgroup v2; default 100) while the box is busy: the gate (cycle_run/round_gate and their shards) wins
+# against agent jobs, with nobody stopped or signalled; with no contention every job gets all the CPU it wants (Bruce, 2026-12-21).
+GATE_CPU_WEIGHT = 400
+AGENT_CPU_WEIGHT = 20
+GATE_TAGS = ("round_gate", "cycle_run")
 KILL_GRACE = 10
 AGENT_WORK_ROOT = "/storage/agent_work"
 DEFAULT_MIN_AGE = 900
@@ -650,18 +656,20 @@ def scope_oom_killed(unit):
 
 
 # [@ANCHOR: agent_procs:limit_argv]
-def limit_argv(argv, mem_max, nice, have_systemd=None):
+def limit_argv(argv, mem_max, nice, have_systemd=None, cpu_weight=None):
     """The command line the wrapper runs for `argv`: `nice -n NICE` first when `nice` is non-zero; the memory cap `mem_max`
     (text such as `6G`, or `None` for no cap) as `systemd-run --user --scope -p MemoryMax=...`, or, when
     that is unavailable (`have_systemd` False; default: `user_scope_works()`), `ulimit -v` in a `sh -c` (address space, a
-    cruder cap)."""
+    cruder cap). `cpu_weight` (systemd `CPUWeight`) also needs the scope, and is ignored without systemd."""
     argv = list(argv)
-    if mem_max:
+    if mem_max or cpu_weight:
         if have_systemd is None:
             have_systemd = user_scope_works()
         if have_systemd:
-            argv = ["systemd-run", "--user", "--scope", "-q", f"--unit={scope_unit()[:-6]}", "-p", f"MemoryMax={mem_max}"] + argv
-        else:
+            props = [x for pair in (("-p", f"MemoryMax={mem_max}") if mem_max else (), ("-p", f"CPUWeight={cpu_weight}") if cpu_weight else ())
+                     for x in pair]
+            argv = ["systemd-run", "--user", "--scope", "-q", f"--unit={scope_unit()[:-6]}"] + props + argv
+        elif mem_max:
             argv = ["sh", "-c", f'ulimit -v {parse_size(mem_max) // 1024} && exec "$@"', "sh"] + argv
     if nice:
         argv = ["nice", "-n", str(nice)] + argv
@@ -696,7 +704,7 @@ def _die_with_parent():
 
 
 # [@ANCHOR: agent_procs:wrapper_main]
-def wrapper_main(name, argv, directory=None, timeout=0, kill_grace=KILL_GRACE, mem_max=None, nice=0):
+def wrapper_main(name, argv, directory=None, timeout=0, kill_grace=KILL_GRACE, mem_max=None, nice=0, cpu_weight=None):
     """The tiny wrapper that is the leader of a named job's session (`agent_procs.py _wrap NAME [--timeout S] -- COMMAND...`).
 
     Waits for the line `go` on standard input (so the record exists before the command runs), runs `argv` with standard input
@@ -717,7 +725,7 @@ def wrapper_main(name, argv, directory=None, timeout=0, kill_grace=KILL_GRACE, m
         held = set(ALLOWED_SIGNALS.values())
         signal.pthread_sigmask(signal.SIG_BLOCK, held)  # a signal during the start is delivered after it, not lost
         try:  # (the block covers `limit_argv` too: its probe can be slow under load, and a handler run before the command exists has nothing to forward to)
-            full = limit_argv(argv, mem_max, nice) if shutil.which(argv[0]) else list(argv)  # a missing program stays 127
+            full = limit_argv(argv, mem_max, nice, cpu_weight=cpu_weight) if shutil.which(argv[0]) else list(argv)  # a missing program stays 127
             holder[0] = subprocess.Popen(full, stdin=subprocess.DEVNULL, preexec_fn=_die_with_parent)
         finally:
             signal.pthread_sigmask(signal.SIG_UNBLOCK, held)
@@ -748,16 +756,18 @@ def wrapper_main(name, argv, directory=None, timeout=0, kill_grace=KILL_GRACE, m
 
 # [@ANCHOR: agent_procs:start_job]
 def start_job(name, argv, tag="", cwd=None, directory=None, timeout=DEFAULT_TIMEOUT, mem_max=DEFAULT_MEM_MAX, nice=0,
-              kill_grace=KILL_GRACE):
+              kill_grace=KILL_GRACE, cpu_weight=None):
     """Start `argv` as the named job `name` in its own session and process group; returns its `JobRecord`.
 
     Output (standard output and error) goes to `<jobs dir>/<name>.log`, truncated (a finished job of that name from another working directory keeps its log as `<name>.<its start time>.log`). The record names the wrapper's pid,
     process group, session and start time. Holds an exclusive lock on `<name>.lock` while checking and starting, so two
     starts of one name cannot both succeed. Raises `ProcError` for a bad name, an empty command, a wrapper whose /proc start time cannot be read, a `cwd` that is not a directory, or a job of that name that
     is still running (stop it, or wait for it, first). `timeout` seconds (0: none) and `mem_max` (`6G`; `None`: none) are
-    recorded and enforced (see `wrapper_main`, `limit_argv`); `nice` is the niceness."""
+    recorded and enforced (see `wrapper_main`, `limit_argv`); `nice` is the niceness; `cpu_weight` (default `default_cpu_weight(argv, tag)`) is the job's systemd CPUWeight."""
     directory = directory or jobs_dir()
     check_job_name(name)
+    if cpu_weight is None:
+        cpu_weight = default_cpu_weight(argv, tag)
     if not argv:
         raise ProcError("run needs a command after --")
     if cwd is not None and not os.path.isdir(cwd):
@@ -775,7 +785,7 @@ def start_job(name, argv, tag="", cwd=None, directory=None, timeout=DEFAULT_TIME
             env = dict(os.environ, AGENT_PROCS_JOB=name)
             child = subprocess.Popen(
                 [sys.executable, os.path.abspath(__file__), "_wrap", name, "--timeout", str(timeout), "--kill-grace",
-                 str(kill_grace), "--mem-max", mem_max or "none", "--nice", str(nice), "--"] + list(argv), stdin=subprocess.PIPE,
+                 str(kill_grace), "--mem-max", mem_max or "none", "--nice", str(nice), "--cpu-weight", str(cpu_weight), "--"] + list(argv), stdin=subprocess.PIPE,
                 stdout=log_handle, stderr=subprocess.STDOUT, cwd=cwd, start_new_session=True, env=env,
                 close_fds=True)
         info = read_proc(child.pid)
@@ -1197,6 +1207,37 @@ def cmd_jobs(args, out=sys.stdout):
     return EX_OK
 
 
+# [@ANCHOR: agent_procs:default_cpu_weight]
+def default_cpu_weight(command, tag=""):
+    """The CPU weight of a job: `GATE_CPU_WEIGHT` for `ORCHESTRATORS` commands and `GATE_TAGS` jobs (the gate's shards), else `AGENT_CPU_WEIGHT`."""
+    if tag in GATE_TAGS or any(w in ORCHESTRATORS for w in command_words(command)):
+        return GATE_CPU_WEIGHT
+    return AGENT_CPU_WEIGHT
+
+
+def running_job_counts(directory=None):
+    """(agent jobs, gate jobs) now running, from the job records."""
+    agent = gate = 0
+    for rec in list_records(directory):
+        if job_state(rec) == "running":
+            if default_cpu_weight(rec.argv, rec.tag) == GATE_CPU_WEIGHT:
+                gate += 1
+            else:
+                agent += 1
+    return agent, gate
+
+
+# [@ANCHOR: agent_procs:cmd_cpu_status]
+def cmd_cpu_status(args, out=sys.stdout):
+    """`cpu-status` subcommand (read-only): box load, whether jobs get a systemd scope with a CPU weight, and the running agent and gate jobs."""
+    agent, gate = running_job_counts()
+    print(f"load: {' '.join('%.2f' % x for x in os.getloadavg())}  cpus: {os.cpu_count()}", file=out)
+    print(f"cpu weights apply: {'yes' if user_scope_works() else 'no (no systemd --user scope)'}; "
+          f"gate weight {GATE_CPU_WEIGHT}, agent weight {AGENT_CPU_WEIGHT} (systemd default 100)", file=out)
+    print(f"gate jobs running: {gate}\nagent jobs running: {agent}", file=out)
+    return EX_OK
+
+
 # [@ANCHOR: agent_procs:orphan_reason]
 def orphan_reason(info, table, min_age, now, boot):
     """Why `info` is an orphan of an agent worktree, or `None`. It must be older than `min_age` seconds, have its cwd under
@@ -1385,6 +1426,8 @@ def build_parser():
     wrap.add_argument("--kill-grace", type=float, default=KILL_GRACE)
     wrap.add_argument("--mem-max", default="none")
     wrap.add_argument("--nice", type=int, default=0)
+    wrap.add_argument("--cpu-weight", type=int, default=0)
+    sub.add_parser("cpu-status", help="box load, running agent/gate jobs and the CPU weights they run with")
     return parser
 
 
@@ -1411,8 +1454,8 @@ def main(argv=None):
     try:
         if args.cmd == "_wrap":
             return wrapper_main(args.name, args.command, timeout=args.timeout, kill_grace=args.kill_grace,
-                            mem_max=None if args.mem_max == "none" else args.mem_max, nice=args.nice)
-        handler = {"find": cmd_find, "wait": cmd_wait, "run": cmd_run, "jobs": cmd_jobs, "reap": cmd_reap, "stop": cmd_stop,
+                            mem_max=None if args.mem_max == "none" else args.mem_max, nice=args.nice, cpu_weight=args.cpu_weight or None)
+        handler = {"find": cmd_find, "wait": cmd_wait, "run": cmd_run, "jobs": cmd_jobs, "cpu-status": cmd_cpu_status, "reap": cmd_reap, "stop": cmd_stop,
                    "kill-pid": cmd_kill_pid, "remote-kill": cmd_remote_kill}[args.cmd]
         return handler(args)
     except ProcError as error:
