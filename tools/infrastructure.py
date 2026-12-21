@@ -1794,6 +1794,15 @@ FAMILY_ACCOUNT_UNITS = {
         "no_key": True,
         "db_login": "/opt/hams/etc/keys/parking/parking_db.env",
     },
+    # The TLS front of the callsign parking page (hams_com daemons/callsign_parking/tls_front.py): the only process that holds the `*.hams.com`
+    # private key (Bruce 2026-12-20), so the internet-facing parking daemon above never does. No Odoo key, no database, no environment file,
+    # writes nothing; it reads /etc/hams/parking (the key directory, root:hamsd_parking_tls) and talks to the parking daemon on loopback.
+    "callsign.parking.tls.service": {
+        "user": "hamsd_parking_tls",
+        "environment_files": frozenset(),
+        "no_state": True,
+        "no_key": True,
+    },
     # AI ticket triage (daemons/ticket_triage_agent), two units of one daemon on one account. The model reaches the ticket data through the MCP
     # server it starts (run-ticket-triage-mcp.sh), which runs as THIS account (the grant of hams_ai_agent names it), reads the account's key
     # and shares the state directory (ledger, limits, event log) with the daemon, so the account is the one place all of it lives. The account
@@ -2370,6 +2379,18 @@ MANIFEST = {
             "home": "/nonexistent",
             "shell": "/usr/sbin/nologin",
             "add_to_users": ["odoo"],
+            "member_of": ["hams_traverse"],
+            "not_member_of": ["hams_com"],
+            "environments": ["prod", "test"],
+        },
+        {
+            # daemons/callsign_parking/tls_front.py (callsign.parking.tls.service): holds the `*.hams.com` key for the parking page's HTTPS and
+            # nothing else (no database, no Odoo key). Separate from hamsd_parking so that a flaw in the code that parses public requests cannot
+            # read the key, which is valid for auth.hams.com and turn.hams.com too. Not in hams_com; the traversal group reaches /etc/hams.
+            "user": "hamsd_parking_tls",
+            "group": "hamsd_parking_tls",
+            "home": "/nonexistent",
+            "shell": "/usr/sbin/nologin",
             "member_of": ["hams_traverse"],
             "not_member_of": ["hams_com"],
             "environments": ["prod", "test"],
@@ -3797,12 +3818,12 @@ MANIFEST = {
             "environments": ["prod"],
         },
 
-        # hams_com daemons/callsign_parking, HTTPS: the `*.hams.com` certificate (parking.crt) and its key (parking.key, root:hamsd_parking 0640,
-        # written by hams-install-parking-cert), (HTTPS is switched on by a systemd drop-in with PARKING_TLS_BIND, PARKING_TLS_CERT and PARKING_TLS_KEY, see hams_com docs/runbooks/CALLSIGN_PARKING.md). Readable
-        # by root and the parking account only: not odoo, not any other daemon. Never mounted into any other runtime.
+        # hams_com daemons/callsign_parking, HTTPS: the `*.hams.com` certificate (parking.crt) and its key (parking.key, root:hamsd_parking_tls 0640,
+        # written by hams-install-parking-cert), (HTTPS is switched on by systemd drop-ins, see hams_com docs/runbooks/CALLSIGN_PARKING.md). Readable
+        # by root and the TLS front's account (hamsd_parking_tls) only, never the parking daemon: not odoo, not any other daemon. Never mounted into any other runtime.
         {
             "path": "/etc/hams/parking",
-            "owner": "root:hamsd_parking",
+            "owner": "root:hamsd_parking_tls",
             "provision_mode": "750",
             "environments": ["prod"],
         },
@@ -11199,6 +11220,68 @@ WantedBy=multi-user.target
             "opt_in": "needs the ham_callbook parking view and the parking_ro grant first (hams_com docs/runbooks/CALLSIGN_PARKING.md), and port 80 free on hams1",
         },
         {
+            # The TLS front of the callsign parking page (hams_com daemons/callsign_parking/tls_front.py, docs/runbooks/CALLSIGN_PARKING.md "TLS front"):
+            # the only holder of the `*.hams.com` key (Bruce 2026-12-20). It completes the TLS handshake and copies bytes to the parking daemon on
+            # 127.0.0.1:PARKING_FRONT_PORT; it reads no database, parses no HTTP and imports nothing of the daemon. Its settings (PARKING_TLS_BIND,
+            # PARKING_TLS_CERT, PARKING_TLS_KEY, PARKING_TLS_PROXY) come from a systemd drop-in the coordinator writes, as for the daemon.
+            # Own account hamsd_parking_tls: it reads /etc/hams/parking and writes nothing. Port 443 on the second public address:
+            # CAP_NET_BIND_SERVICE, ambient and the only capability in the bounding set.
+            #
+            # opt_in: never started by provisioning; the coordinator enables it after the daemon's PARKING_FRONT_PORT drop-in and the first certificate install.
+            "path": "/opt/hams/systemd/callsign.parking.tls.service",
+            "content": """\
+[Unit]
+Description=TLS front for the callsign parking page (holds the *.hams.com key, copies bytes to the parking daemon on loopback)
+After=network.target callsign.parking.service
+Wants=callsign.parking.service
+
+[Service]
+# ADR-0070 OS-Level Daemon Restriction
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=true
+PrivateDevices=true
+NoNewPrivileges=true
+RestrictAddressFamilies=AF_INET AF_INET6
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+# Its own account, hamsd_parking_tls: it writes nothing and reads no other process.
+ProtectProc=invisible
+ProcSubset=pid
+UMask=0027
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+SystemCallArchitectures=native
+MemoryMax=256M
+Type=simple
+User=hamsd_parking_tls
+Group=hamsd_parking_tls
+WorkingDirectory=/opt/hams/daemons/callsign_parking
+
+ExecStart=/usr/bin/python3 /opt/hams/daemons/callsign_parking/tls_front.py
+
+Restart=on-failure
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=callsign.parking.tls
+
+[Install]
+WantedBy=multi-user.target
+""",
+            "owner": "root:root",
+            "mode": "644",
+            "environments": ["prod"],
+            "opt_in": "needs the *.hams.com certificate installed (hams-install-parking-cert) and the PARKING_FRONT_PORT drop-in on callsign.parking.service first (hams_com docs/runbooks/CALLSIGN_PARKING.md)",
+        },
+        {
             # pager_duty's generalized monitor (hams_open pager_duty/daemon/generalized_monitor.py): runs every active
             # pager.check row on its interval (system resources, systemd units, PostgreSQL, Redis, RabbitMQ, the Odoo
             # ping, the root-DNS probes, the credential-expiry scripts), writes each result back to the row, and reports
@@ -11730,7 +11813,7 @@ WantedBy=timers.target
             # HTTPS listener on hams1 through its own PowerDNS, as hams-turn-cert-renew.service does for turn.hams.com: the CNAME
             # `_acme-challenge.hams.com` (a record of the hams.com zone our PowerDNS serves; the coordinator adds it with pdnsutil) points into
             # acme.hams.com. Its own lineage, key and installer (/usr/local/sbin/hams-install-parking-cert, hams_com nginx/prod/cert-deploy/),
-            # which installs /etc/hams/parking/parking.crt and parking.key (key root:hamsd_parking 0640: the listener re-reads the files, so no
+            # which installs /etc/hams/parking/parking.crt and parking.key (key root:hamsd_parking_tls 0640: the TLS front re-reads the files, so no
             # reload). It talks to Let's Encrypt, hence external_fetch; opt_in: the coordinator enables it after the first issuance.
             "path": "/opt/hams/systemd/hams-parking-cert-renew.service",
             "external_fetch": "talks to Let's Encrypt (the ACME directory) to renew the certificate",
