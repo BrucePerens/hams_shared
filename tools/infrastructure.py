@@ -3523,17 +3523,6 @@ MANIFEST = {
             "environments": ["prod", "test"],
         },
         {
-            # Web Bot Auth key of the odoo account: <name>.key (0600, only this account reads it) and <name>.jwk (0644, public). Mode 755 so
-            # the publisher (hamsd_web_bot_auth, through the traversal parent above) can read the .jwk by its exact path; the key file
-            # itself is unreadable to every other account.
-            "path": "/opt/hams/spool/web_bot_auth_keys/odoo",
-            "owner": "odoo:odoo",
-            "provision_mode": "755",
-            "recursive_owner": True,
-            "runtime_mount": "rw",
-            "environments": ["prod", "test"],
-        },
-        {
             # The Web Bot Auth publisher's private key (publisher.key, 0600: odoo, in the group, cannot read it), the public JWKs
             # (jwks/) and the signed bundle hams.com serves (directory.json, 0644 world-readable content, in a 0750 directory only the
             # group may enter).
@@ -8376,7 +8365,6 @@ ExecStart=/usr/bin/python3 /opt/hams/daemons/web_bot_auth.py refresh --key-file 
     --jwk-file /opt/hams/spool/web_bot_auth_keys/hamsd_ncvec_sync/hamsd_ncvec_sync.jwk \\
     --jwk-file /opt/hams/spool/web_bot_auth_keys/hamsd_satellite_sync/hamsd_satellite_sync.jwk \\
     --jwk-file /opt/hams/spool/web_bot_auth_keys/hamsd_space_weather/hamsd_space_weather.jwk \\
-    --jwk-file /opt/hams/spool/web_bot_auth_keys/odoo/odoo.jwk \\
     --out /opt/hams/spool/web_bot_auth/directory.json
 
 StandardOutput=journal
@@ -12456,23 +12444,6 @@ WantedBy=timers.target
             # back up before the retry.
             "Restart": "on-failure",
             "RestartSec": "5",
-        },
-    },
-    # Production only (provision_systemd_override merges it into systemd_odoo_override when environment is "prod"; a test
-    # host gets no key, so nothing it fetches is signed). Bruce, 2026-10-19: every crawler and web search signs with Web
-    # Bot Auth; the Odoo-side fetchers (OSM geocoding and Overpass, the FCC and POTA public APIs, the repeater-site import,
-    # ham_base/outbound_signing.py) run inside odoo.service, so the process needs the `odoo` account's key, the same one
-    # event.ai.enrichment.service already uses (one key per signing account; its public half odoo.jwk is listed by
-    # web.bot.auth.directory.service). ExecStartPre runs as User=odoo and is "-" prefixed on purpose: signing is best
-    # effort, a failure to create the key must never keep Odoo from starting (the helper then sends the request unsigned and
-    # logs it). The /opt/hams/spool read-write grant above already covers the key directory.
-    "systemd_odoo_override_prod_only": {
-        "Service": {
-            "Environment": ["HAMS_WEB_BOT_AUTH_KEY_FILE=/opt/hams/spool/web_bot_auth_keys/odoo/odoo.key"],
-            "ExecStartPre": [
-                "-/usr/bin/python3 /opt/hams/daemons/web_bot_auth.py ensure-key --key-file /opt/hams/spool/web_bot_auth_keys/odoo/odoo.key"
-                " --jwk-file /opt/hams/spool/web_bot_auth_keys/odoo/odoo.jwk"
-            ],
         },
     },
     # Bug found live on hams1, 2026-09-22: pdns.service ships as a plain OS
