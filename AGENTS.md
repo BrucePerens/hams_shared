@@ -75,6 +75,8 @@ hard rule regardless of whether the platform currently enforces it for your spec
 if `git push` to a protected branch ever succeeds without a PR having been merged, that is a bug in
 your own process, not a green light.
 
+**Second exception: to-do notes (Bruce, 2026-11-23, restated 2026-12-21).** Updating, moving or closing a to-do note needs NO pull request, and notes-only PRs are not allowed. Push with the locking tool from the `hams_com` checkout: `python3 devbox_tools/direct_note.py edit|write|move <path> ...` (`move <path> history` closes a to-do). Never use plain `git push` for this: if a plain push is rejected with "Changes must be made through a pull request", you used the wrong tool. Docs, claims and other non-code markdown may also go this way. Code, tests, manifests, data and configs still need a PR.
+
 **The one exception: a pure submodule-pointer bump in `hams_open`** (Bruce's decision, 2026-10-02:
 "We don't need a PR to bump a submodule pointer"). When the only change is moving `hams_open`'s
 `hams_shared` gitlink forward to a commit that is already merged on `hams_shared`'s own `main`, commit
