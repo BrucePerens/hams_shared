@@ -5200,6 +5200,7 @@ class ExternalFetchUnitClassificationTests(unittest.TestCase):
         "backup.worker.service": "runs only backup jobs an operator configured; idle otherwise",
         "cache-manager.service": "LISTENs on local PostgreSQL and writes the local Redis counter; fetches nothing",
         "callsign.parking.service": "answers HTTP for <callsign>.hams.com from one local PostgreSQL view; fetches nothing",
+        "callsign.parking.tls.service": "TLS front for the parking page: copies decrypted bytes to the local parking daemon; fetches nothing",
         "callbook.dns.export.service": "reads Odoo, writes the local PowerDNS zone",
         "callbook.dns.export.timer": "activates callbook.dns.export.service (local)",
         "dx.firehose.service": "local websocket server over the local database",
@@ -8322,6 +8323,26 @@ class CallsignParkingProvisioningTests(_TmpDirTestCase):
             with open(main, encoding="utf-8") as f:
                 self.assertIn('DB_ENV_FILE = "' + infra.PARKING_DB_ENV_FILE + '"', f.read())
 
+    def test_the_tls_front_is_its_own_account_holding_the_key_and_the_daemon_never_reads_it(self):
+        """Bruce 2026-12-20: the `*.hams.com` key belongs to the TLS front alone."""
+        name = "callsign.parking.tls.service"
+        spec = next(s for s in infra.MANIFEST["static_files"] if s["path"] == "/opt/hams/systemd/" + name)
+        self.assertEqual(spec["environments"], ["prod"])
+        self.assertIn(name, infra.opt_in_unit_names())
+        self.assertNotIn(name, infra.boot_service_unit_names())
+        for line in ("User=hamsd_parking_tls", "Group=hamsd_parking_tls", "AmbientCapabilities=CAP_NET_BIND_SERVICE",
+                     "CapabilityBoundingSet=CAP_NET_BIND_SERVICE", "NoNewPrivileges=true", "ProtectSystem=strict",
+                     "ExecStart=/usr/bin/python3 /opt/hams/daemons/callsign_parking/tls_front.py"):
+            self.assertIn(line, spec["content"])
+        self.assertNotIn("EnvironmentFile", spec["content"])
+        self.assertNotIn("ReadWritePaths", spec["content"])
+        self.assertEqual(infra.FAMILY_ACCOUNT_UNITS[name]["user"], "hamsd_parking_tls")
+        self.assertNotIn("db_login", infra.FAMILY_ACCOUNT_UNITS[name])
+        accounts = {a["user"]: a for a in infra.MANIFEST["system_accounts"]}
+        self.assertNotIn("add_to_users", accounts["hamsd_parking_tls"])
+        # The parking daemon's account is not in the key directory's group.
+        self.assertEqual(accounts["hamsd_parking"]["group"], "hamsd_parking")
+
     def test_the_key_directory_and_account_match_the_login(self):
         directory = [d for d in infra.MANIFEST["directories"] if d["path"] == os.path.dirname(infra.PARKING_DB_ENV_FILE)]
         self.assertEqual([(d["owner"], d["provision_mode"], d["environments"]) for d in directory],
@@ -9271,9 +9292,9 @@ class ParkingCertificateUnitsTests(_TmpDirTestCase):
         calendars = {re.search(r"OnCalendar=(.*)", self._unit(f"hams-{p}-cert-renew.timer")["content"]).group(1) for p in ("auth", "turn", "parking")}
         self.assertEqual(len(calendars), 3, "the three renewals must not run at the same minute (certbot's lock)")
 
-    def test_the_key_directory_is_readable_by_the_parking_account_only(self):
+    def test_the_key_directory_is_readable_by_the_tls_front_account_only_never_the_parking_daemon(self):
         directory = next(d for d in infra.MANIFEST["directories"] if d["path"] == "/etc/hams/parking")
-        self.assertEqual((directory["owner"], directory["provision_mode"], directory["environments"]), ("root:hamsd_parking", "750", ["prod"]))
+        self.assertEqual((directory["owner"], directory["provision_mode"], directory["environments"]), ("root:hamsd_parking_tls", "750", ["prod"]))
         self.assertNotIn("runtime_mount", directory)
 
 
