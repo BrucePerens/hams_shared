@@ -39,6 +39,8 @@ Tests [@ANCHOR: agent_procs:forward_signal]
 Tests [@ANCHOR: agent_procs:wrapper_main]
 Tests [@ANCHOR: agent_procs:parse_size]
 Tests [@ANCHOR: agent_procs:limit_argv]
+Tests [@ANCHOR: agent_procs:default_cpu_weight]
+Tests [@ANCHOR: agent_procs:cmd_cpu_status]
 Tests [@ANCHOR: agent_procs:scope_oom_killed]
 Tests [@ANCHOR: agent_procs:stop_group]
 Tests [@ANCHOR: agent_procs:orphan_reason]
@@ -1179,7 +1181,7 @@ class JobTests(ProcTestCase):
         script = (
             "import sys, time, pathlib, agent_procs as ap\n"
             "orig = ap.limit_argv\n"
-            f"def slow(*a):\n    pathlib.Path({building!r}).touch()\n    time.sleep(1)\n    return orig(*a)\n"
+            f"def slow(*a, **k):\n    pathlib.Path({building!r}).touch()\n    time.sleep(1)\n    return orig(*a, **k)\n"
             "ap.limit_argv = slow\n"
             "sys.exit(ap.wrapper_main('building', ['sleep', '60'], None))\n")
         wrapper = subprocess.Popen([sys.executable, "-c", script], cwd=os.path.dirname(TOOL), stdin=subprocess.PIPE, text=True,
@@ -1200,7 +1202,7 @@ class JobTests(ProcTestCase):
             rec = ap.JobRecord(name, "", os.getpid(), os.getpid(), os.getpid(), 5, "/w", ["x"], "/l", 1.0, "bruce")
             ap.write_record(rec, self.jobs)
             saved = (ap.limit_argv, ap.scope_oom_killed, sys.stdin)
-            ap.limit_argv = lambda argv, mem_max, nice: ["sh", "-c", "exit 137"]
+            ap.limit_argv = lambda argv, mem_max, nice, **kw: ["sh", "-c", "exit 137"]
             ap.scope_oom_killed = lambda unit: oom
             sys.stdin = io.StringIO("go\n")
             try:
@@ -1329,10 +1331,59 @@ class LimitTests(ProcTestCase):
 
     def test_the_command_ends_when_its_wrapper_dies(self):
         rec = ap.start_job("orphan", ["sleep", "61.5"], mem_max=None, directory=self.jobs)
-        mine = lambda: [i for i in ap.snapshot().values() if i.argv[:2] == ("sleep", "61.5")]  # noqa: E731
-        self.until(lambda: mine())
+        mine = lambda: [i for i in ap.snapshot().values() if os.path.basename(i.argv[0]) == "sleep" and i.argv[1:2] == ("61.5",)]  # noqa: E731
+        self.until(lambda: mine(), 30)
         os.kill(rec.pid, signal.SIGKILL)  # the wrapper of our own job
         self.until(lambda: not mine(), 20)
+
+    # Tests [@ANCHOR: agent_procs:default_cpu_weight]
+    def test_gate_jobs_get_a_high_cpu_weight_and_every_other_job_a_low_one(self):
+        self.assertEqual(ap.default_cpu_weight(["python3", "devbox_tools/round_gate.py", "--round", "9"]), ap.GATE_CPU_WEIGHT)
+        self.assertEqual(ap.default_cpu_weight(["python3", "devbox_tools/cycle_run.py"]), ap.GATE_CPU_WEIGHT)
+        self.assertEqual(ap.default_cpu_weight(["bash", "-c", "cargo test"], tag="round_gate"), ap.GATE_CPU_WEIGHT)
+        self.assertEqual(ap.default_cpu_weight(["python3", "test.py"], tag="agent7"), ap.AGENT_CPU_WEIGHT)
+        self.assertEqual(ap.default_cpu_weight(None), ap.AGENT_CPU_WEIGHT)
+        self.assertGreater(ap.GATE_CPU_WEIGHT, 10 * ap.AGENT_CPU_WEIGHT)
+
+    def test_limit_argv_puts_the_cpu_weight_in_the_scope_even_without_a_memory_cap(self):
+        gate = ap.limit_argv(["x"], None, 0, have_systemd=True, cpu_weight=400)
+        self.assertEqual(gate[:4], ["systemd-run", "--user", "--scope", "-q"])
+        self.assertIn("CPUWeight=400", gate)
+        self.assertFalse([a for a in gate if a.startswith("MemoryMax")])
+        both = ap.limit_argv(["x"], "1G", 0, have_systemd=True, cpu_weight=20)
+        self.assertIn("CPUWeight=20", both)
+        self.assertIn("MemoryMax=1G", both)
+        self.assertEqual(ap.limit_argv(["x"], None, 0, have_systemd=False, cpu_weight=400), ["x"])
+
+    def test_a_started_job_records_nothing_new_but_the_wrapper_gets_the_weight(self):
+        seen = []
+        saved = ap.limit_argv
+        ap.limit_argv = lambda argv, mem_max, nice, **kw: seen.append(kw.get("cpu_weight")) or ["true"]
+        try:
+            sys.stdin = io.StringIO("go\n")
+            with unittest.mock.patch("shutil.which", return_value="/bin/true"):
+                rec = ap.JobRecord("w", "", os.getpid(), os.getpid(), os.getpid(), 5, "/w", ["x"], "/l", 1.0, "bruce")
+                ap.write_record(rec, self.jobs)
+                ap.wrapper_main("w", ["true"], self.jobs, cpu_weight=33)
+        finally:
+            ap.limit_argv = saved
+            sys.stdin = sys.__stdin__
+        self.assertEqual(seen, [33])
+
+    # Tests [@ANCHOR: agent_procs:cmd_cpu_status]
+    def test_cpu_status_lists_load_running_jobs_and_their_weights(self):
+        for name, tag, argv in (("gate1", "round_gate", ["x"]), ("agent1", "a1", ["x"]), ("agent2", "a2", ["x"])):
+            ap.write_record(ap.JobRecord(name, tag, os.getpid(), os.getpid(), os.getpid(), ap.read_proc(os.getpid()).start_ticks,
+                                         "/w", argv, "/l", 1.0, "bruce"), self.jobs)
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, {"HAMS_JOBS_DIR": self.jobs}):
+            self.assertEqual(ap.cmd_cpu_status(None, out=out), 0)
+        text = out.getvalue()
+        self.assertIn("load:", text)
+        self.assertIn("gate jobs running: 1", text)
+        self.assertIn("agent jobs running: 2", text)
+        self.assertIn(f"gate weight {ap.GATE_CPU_WEIGHT}, agent weight {ap.AGENT_CPU_WEIGHT}", text)
+        self.assertEqual(ap.running_job_counts(self.jobs), (2, 1))
 
     def test_parse_size_and_limit_argv(self):
         self.assertEqual(ap.parse_size("6G"), 6 * 1024 ** 3)

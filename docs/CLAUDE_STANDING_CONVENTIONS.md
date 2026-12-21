@@ -360,3 +360,13 @@ Bruce decided on 2026-11-09 to remove the `HAMS_ALLOW_SIGNALS=1` override from `
 kind: a command containing `HAMS_ALLOW_SIGNALS=1` (inline, exported, as an `env` prefix, or inside `bash -c`) is denied like any other,
 and the denial says so. Stop or wait for a process with `agent_procs.py`, or ask Bruce, who alone signals freely from his own terminal
 outside the agent session. This supersedes every earlier mention of a human override in the rules above; no other rule changed.
+
+## Note 2026-12-21: the deployment gate wins the CPU (Bruce)
+
+Bruce approved on 2026-12-21 that the deployment gate (`round_gate.py`, `cycle_run.py` and their shards) must win CPU contention against
+agents' jobs while the box stays fully used. `agent_procs.py` does it with no signal and no stop: every job runs in a `systemd-run --user
+--scope` with a `CPUWeight` (cgroup v2): `AGENT_CPU_WEIGHT` 20 for ordinary jobs, `GATE_CPU_WEIGHT` 400 for the gate (commands naming
+`cycle_run.py`/`round_gate.py`, or jobs tagged `round_gate`/`cycle_run`); systemd's default is 100. Weights only matter under contention:
+with no gate running agents still get all the CPU they can use. Nothing for agents to do: start jobs with `agent_procs.py run` as always
+(a job started outside it keeps the default weight and competes at 100). `agent_procs.py cpu-status` (read-only) shows the load, whether
+weights apply on this host, and the number of running agent and gate jobs. `nice` inside a scope still only orders that scope's own processes.
