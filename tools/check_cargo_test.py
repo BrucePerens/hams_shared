@@ -42,6 +42,7 @@ TEST_CRATES = (
     "daemons/elad_usb",
     "daemons/ham_codec2",
     "daemons/ham_proxy",
+    "daemons/ham_quac",
     "daemons/hams_flow_inspect",
     "daemons/hams_modem_vara",
     "daemons/hams_net_bcast",
