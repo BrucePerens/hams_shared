@@ -52,7 +52,7 @@ Maps an externally-owned FQDN (e.g. a club's own `www.myclub.org`) onto an inter
 
 **Where.** `_check_name` on `edge.routing.domain` (`edge_routing/models/domain.py`), an `@api.constrains("name", "target_slug")` method that runs at create and write.
 
-**Rules.** The `name` must be non-empty and contain a dot, else `ValidationError("Domain must be a valid FQDN (e.g. www.myclub.org)")`. A `target_slug` that, lower-cased, is in `RESERVED_SLUGS` (the fixed reserved list in `edge_routing/utils.py`) raises "This target slug is reserved and cannot be used." The model also has a database `UNIQUE(name)` constraint.
+**Rules.** The `name` must be non-empty and contain a dot, else `ValidationError("Domain must be a valid FQDN (e.g. www.myclub.org)")`. A `target_slug` that, lower-cased, is in the live reserved words (`reserved_slug_words`: the fixed `RESERVED_SLUGS`, the first segment of every registered route and the installed language codes) raises "This target slug is reserved and cannot be used." A `target_slug` that no routing model (member, group or any other model using `edge.routing.mixin`) holds raises "No site uses the target slug"; `_slugs_in_use` reads this as the edge-routing service account. A slug freed after the domain was saved is not refused (the domain is already saved): `target_missing` (computed, not stored) is true for it and `push_all_to_pager_duty` logs a warning naming such domains. The model also has a database `UNIQUE(name)` constraint.
 
 **Special concerns.** It is deliberately light: it does not resolve DNS or fully validate labels. Names are lowered and stripped by `create`/`write` before the check.
 
