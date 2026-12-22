@@ -87,6 +87,24 @@ class ExplainFreshnessTest(unittest.TestCase):
         self.assertTrue(any("watched file changed" in p and "mod/security/rules.csv" in p for p in problems), problems)
 
     # Tests [@ANCHOR: check_explain_freshness:check_docs]
+    def test_many_citations_of_one_file_hash_it_once_per_revision(self):
+        doc = f"# Doc\nRead against: {self.sha}\n\n## A\n{A}mod:guard] and {A}bare_name].\n\n## B\n{A}mod:guard] again, {A}bare_name].\n"
+        self.write("docs/explain/doc.md", doc)
+        self.commit("many")
+        real, parses = cef.ccf.anchor_hashes_from_text, []
+
+        def counting(text, path, *args):
+            parses.append(path)
+            return real(text, path, *args)
+
+        cef.ccf.anchor_hashes_from_text = counting
+        try:
+            self.assertEqual(cef.check_docs(self.root)[0], [])
+        finally:
+            cef.ccf.anchor_hashes_from_text = real
+        self.assertEqual(parses.count("mod/code.py"), 1, parses)
+
+    # Tests [@ANCHOR: check_explain_freshness:check_docs]
     def test_anchor_added_after_the_read_sha_and_a_vanished_anchor(self):
         self.write("mod/other.py", "# " + A + "mod:late]\ndef late():\n    return 1\n")
         self.commit("late")

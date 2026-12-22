@@ -83,29 +83,42 @@ def parse_doc(text):
     return sections
 
 
+_REV_MEMO = {}
+_TIME_MEMO = {}
+
+
 def _rev_in(root, sha, when):
     """`sha` itself if `root` has that commit, else the newest commit of `root` not after unix time `when` (None if none)."""
-    if ccf._git_out(root, "cat-file", "-e", sha + "^{commit}") is not None:
-        return sha
-    out = ccf._git_out(root, "rev-list", "-1", f"--before={when + 1}", "HEAD")
-    return out.strip() or None if out is not None else None
+    key = (root, sha, when)
+    if key not in _REV_MEMO:
+        if ccf._git_out(root, "cat-file", "-e", sha + "^{commit}") is not None:
+            _REV_MEMO[key] = sha
+        else:
+            out = ccf._git_out(root, "rev-list", "-1", f"--before={when + 1}", "HEAD")
+            _REV_MEMO[key] = out.strip() or None if out is not None else None
+    return _REV_MEMO[key]
 
 
 def _commit_time(roots, sha):
-    for root in roots:
-        out = ccf._git_out(root, "log", "-1", "--format=%ct", sha)
-        if out and out.strip().isdigit():
-            return int(out)
-    return None
+    key = (tuple(roots), sha)
+    if key not in _TIME_MEMO:
+        _TIME_MEMO[key] = None
+        for root in roots:
+            out = ccf._git_out(root, "log", "-1", "--format=%ct", sha)
+            if out and out.strip().isdigit():
+                _TIME_MEMO[key] = int(out)
+                break
+    return _TIME_MEMO[key]
 
 
 def _hash_at(root, rev, rel, name, memo):
     """v2 hash of anchor `name` in `rel` at `rev`; None when the file or the anchor is not there."""
     key = (root, rev, rel)
     if key not in memo:
-        memo[key] = ccf._git_out(root, "show", f"{rev}:{rel}")
-    text = memo[key]
-    found = ccf.anchor_hashes_from_text(text, rel, {name}).get(name) if text is not None else None
+        # One git read and one parse per file and revision, hashing every anchor in it (not once per cited anchor).
+        text = ccf._git_out(root, "show", f"{rev}:{rel}")
+        memo[key] = ccf.anchor_hashes_from_text(text, rel) if text is not None else None
+    found = memo[key].get(name) if memo[key] is not None else None
     return found.v2 if found else None
 
 
@@ -152,6 +165,8 @@ def _scan(com_root):
     """(records, skipped doc names, unbound count). A record is one explain section with findings: {doc, heading, start, end, sha,
     lines (problem text), anchors [(name, state, code path or "")], watched [rel path]}. A finding is a stale or missing anchor, a changed
     watched file, or a section citing anchors with no `Read against:`."""
+    _REV_MEMO.clear()
+    _TIME_MEMO.clear()
     roots = _roots(com_root)
     docs = sorted(glob.glob(os.path.join(com_root, "docs", "explain", "*.md")))
     parsed = {}
