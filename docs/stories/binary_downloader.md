@@ -48,13 +48,14 @@ extract-member validation as the manifest itself.
 
 1. A `binary.tenant.link` ties one website/tenant to one active version of one manifest. Its symlink
    path is computed from the tenant's own namespaced directory and the manifest's name, refusing to
-   compute a path at all if that name were ever somehow unsafe -- a defense-in-depth check independent
+   compute a path at all if that name were ever somehow unsafe (a slash, `..` or `.`) -- a defense-in-depth check independent
    of the manifest's own name constraint
    `binary_downloader:binary_tenant_link_compute_symlink_path`.
 2. Creating the link immediately applies the real OS-level symlink pointing at the tenant's chosen
    version `binary_downloader:binary_tenant_link_create`; changing which version is active
-   re-applies it, but only when `active_version_id` itself actually changed, not on every write
-   `binary_downloader:binary_tenant_link_write`.
+   re-applies it when `active_version_id` changes; moving the link to another website or manifest removes the old symlink and applies the new one
+   `binary_downloader:binary_tenant_link_write`. The active version must belong to the link's own manifest, on every create and write
+   `binary_downloader:binary_tenant_link_check_version_matches_manifest`.
 3. `action_upgrade_to_latest()` repoints a tenant at the newest release of its manifest, or reports
    "already up to date" if there's nothing newer
    `binary_downloader:binary_tenant_link_action_upgrade_to_latest`.
