@@ -35,6 +35,7 @@ import verify_anchors as va
 READ_RE = re.compile(r"^\s*Read against:\s*`?([0-9a-fA-F]{7,40})`?")
 WATCH_RE = re.compile(r"^\s*Watches:\s*(.+)$")
 HEADING_RE = re.compile(r"^(#{2,6})\s+(.*)$")
+FENCE_RE = re.compile(r"^\s*(```|~~~)")
 FILE_LINE_RE = re.compile(r"(?<![\w/.-])[\w./-]*[\w-]\.(?:py|rs|js|xml|csv|conf|toml|service|sh|json|html|yml|yaml|sql|md):\d+")
 
 
@@ -57,15 +58,19 @@ def parse_doc(text):
                          "_chain": [own for _level, own in chain]})
 
     open_section(1, "(header)", 1)
+    in_fence = False
     for number, line in enumerate(lines, 1):
-        heading = HEADING_RE.match(line)
+        if FENCE_RE.match(line):
+            in_fence = not in_fence
+        # A heading, `Read against:` or `Watches:` line inside a fenced code block is an example, not the doc's own.
+        heading = None if in_fence else HEADING_RE.match(line)
         if heading:
             open_section(len(heading.group(1)), heading.group(2).strip(), number)
         section, own = sections[-1], chain[-1][1]
-        found = READ_RE.match(line)
+        found = None if in_fence else READ_RE.match(line)
         if found:
             own["sha"] = found.group(1)
-        found = WATCH_RE.match(line)
+        found = None if in_fence else WATCH_RE.match(line)
         if found:
             own["watches"] = [g for g in re.split(r"[\s,]+", found.group(1).replace("`", "")) if g]
         for m in va.ANCHOR_PATTERN.finditer(line):

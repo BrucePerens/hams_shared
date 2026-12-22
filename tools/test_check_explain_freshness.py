@@ -52,6 +52,13 @@ class ExplainFreshnessTest(unittest.TestCase):
         by = {s["heading"]: s["sha"] for s in cef.parse_doc(text)}
         self.assertEqual(by, {"(header)": None, "A": self.sha, "B": "abcdef1", "C": None})
 
+    # Tests [@ANCHOR: check_explain_freshness:parse_doc]
+    def test_heading_and_read_against_inside_a_code_fence_are_examples(self):
+        fence = "`" * 3
+        text = f"## A\nRead against: abcdef1\n{fence}\n## Fake\nRead against: 1234567\nWatches: x/*\n{fence}\nafter\n## C\n"
+        by = {s["heading"]: s["sha"] for s in cef.parse_doc(text)}
+        self.assertEqual(by, {"(header)": None, "A": "abcdef1", "C": None})
+
     # Tests [@ANCHOR: check_explain_freshness:check_docs]
     def test_module_prefixed_citation_of_an_anchor_written_without_the_prefix(self):
         text = open(os.path.join(self.root, "docs/explain/doc.md")).read() + f"\nBare {A}mod:bare_name].\n"
