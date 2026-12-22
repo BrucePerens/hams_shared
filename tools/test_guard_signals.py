@@ -55,7 +55,7 @@ DENIED = [
     "kill -9 123", "kill -KILL 123", "kill -SIGKILL 123", "kill -s KILL 123", "kill -s 9 123", "kill --signal=KILL 123",
     "kill --signal=9 123", "kill -n 9 123", "sudo -u odoo kill -9 5", "kill -9 -- -123", "/bin/kill -9 5",
     "pkill hams_pf_probe", "pkill -f hams_pf_probe", "sudo pkill -9 -u odoo chrome", "killall python3", "skill -9 bob",
-    "fuser -k 8069/tcp", "fuser -km /mnt", "systemctl kill -s KILL postgresql", "sudo systemctl kill foo",
+    "fuser -k 8069/tcp", "loginctl kill-user bruce", "sudo loginctl kill-session 3", "fuser -km /mnt", "systemctl kill -s KILL postgresql", "sudo systemctl kill foo",
     'until ! pgrep -f "tools/test.py" >/dev/null; do sleep 3; done',
     "while pgrep -f 'tools/test.py'; do sleep 3; done; python3 x.py",
     "bash -c 'until ! pgrep -f \"tools/test.py\"; do sleep 3; done'",
