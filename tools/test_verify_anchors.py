@@ -572,6 +572,27 @@ class FindAnchorsInCodeTests(unittest.TestCase):
         self.assertEqual(len(anchor_locations["mod_a:COMM_x"]), 1)
 
 
+class ToolAnchorCitationTests(unittest.TestCase):
+    """A doc may cite an anchor defined in a comment of a file under tools/ (explain 25 gap G4)."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        os.makedirs(os.path.join(self.tmp, "hams_shared", "tools"))
+        with open(os.path.join(self.tmp, "hams_shared", "tools", "hook.py"), "w", encoding="utf-8") as handle:
+            handle.write("# [@ANCHOR: hook:main]\ndef main():\n    s = '[@ANCHOR: hook:quoted]'\n")
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_only_a_comment_line_defines_a_tool_anchor(self):
+        self.assertEqual(va.anchors_defined_in_tool_dirs([self.tmp]), {"hook:main"})
+
+    def test_a_doc_citing_a_tool_anchor_is_not_reported_missing_but_a_ghost_is(self):
+        docs = {"hook:main": ["./docs/explain/x.md:1"]}
+        self.assertFalse(va._report_documentation_gaps({}, docs, {}, {}, [], self.tmp, None, {"hook:main"}))
+        self.assertTrue(va._report_documentation_gaps({}, {"hook:ghost": ["./docs/explain/x.md:1"]}, {}, {}, [], self.tmp, None, {"hook:main"}))
+
+
 class ReportDuplicatesTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()

@@ -1233,6 +1233,39 @@ def _report_unverified_audit_ignore_claims(
     return has_errors
 
 
+_TOOL_ANCHOR_LINE = re.compile(r"^\s*#\s*\[@ANCHOR:\s*([a-zA-Z0-9_:]+)\s*\]")
+TOOL_DIRS = ("hams_shared/tools", "devbox_tools", "tools")
+
+
+# [@ANCHOR: tools:verify_anchors_tool_anchor_names]
+def anchors_defined_in_tool_dirs(target_dirs):
+    """The anchor names that a comment line of a Python file under hams_shared/tools, devbox_tools or tools defines.
+    The code scan prunes `tools` (scripts there quote anchors in strings), so these never reach `code_anchors`; a doc that cites one
+    (an explain doc about a hook or a tool) is not reported missing for it. Only a line that starts with the comment counts."""
+    names = set()
+    seen = set()
+    for target in target_dirs:
+        for sub in TOOL_DIRS:
+            top = os.path.join(target, sub)
+            if not os.path.isdir(top) or os.path.realpath(top) in seen:
+                continue
+            seen.add(os.path.realpath(top))
+            for root, dirs, files in os.walk(top):
+                dirs[:] = [d for d in dirs if d not in ("__pycache__", "node_modules", ".git")]
+                for file in files:
+                    if not file.endswith(".py"):
+                        continue
+                    try:
+                        with open(os.path.join(root, file), "r", encoding="utf-8") as handle:
+                            for line in handle:
+                                found = _TOOL_ANCHOR_LINE.match(line)
+                                if found:
+                                    names.add(found.group(1))
+                    except (OSError, UnicodeDecodeError):
+                        continue
+    return names
+
+
 def _report_documentation_gaps(
     source_anchors,
     docs_anchors,
@@ -1241,6 +1274,7 @@ def _report_documentation_gaps(
     primary_dirs,
     repo_root,
     explicit_non_primary=None,
+    tool_anchors=frozenset(),
 ):
     has_errors = False
     all_contracts = set(contract_anchors.keys())
@@ -1255,6 +1289,7 @@ def _report_documentation_gaps(
         for a, locs in docs_anchors.items()
         if a not in code_anchors
         and a not in all_contracts
+        and a not in tool_anchors
         and not _clean(a.split(":")[1]).startswith(("example_", "story_", "journey_", "doc_"))
         and _clean(a.split(":")[1]) not in ("unique_name", "name", "feature_name")
     }
@@ -1882,6 +1917,7 @@ def main():
             primary_dirs,
             repo_root,
             explicit_non_primary,
+            anchors_defined_in_tool_dirs(final_targets),
         )
     )
 
