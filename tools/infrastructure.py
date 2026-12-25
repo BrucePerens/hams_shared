@@ -1498,6 +1498,11 @@ FAMILY_ACCOUNT_UNITS = {
         "user": "hamsd_dx_daemon",
         "environment_files": frozenset({"common.env"}),
     },
+    "wwff.spots.service": {
+        "user": "hamsd_dx_daemon",
+        "environment_files": frozenset({"common.env"}),
+        "no_state": True,
+    },
     "amsat.tle.sync.service": {
         "user": "hamsd_satellite_sync",
         "environment_files": frozenset({"common.env"}),
@@ -8647,6 +8652,82 @@ Description=Ham Radio DX Skimmer List Sync Daily
 OnCalendar=daily
 Persistent=true
 RandomizedDelaySec=15m
+
+[Install]
+WantedBy=timers.target
+""",
+            "owner": "root:root",
+            "mode": "644",
+            "environments": ["prod", "test"],
+        },
+        {
+            "path": "/opt/hams/systemd/wwff.spots.service",
+            "external_fetch": "reads the WWFF Spotline recent-spots file from a third-party site",
+            "content": """\
+[Unit]
+Description=WWFF Spotline spots into the DX spot board (One-Shot)
+After=network.target
+
+[Service]
+# ADR-0070 OS-Level Daemon Restriction
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=true
+PrivateDevices=true
+NoNewPrivileges=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+# Runs as the DX daemon account (hamsd_dx_daemon) and its Odoo user dx_daemon_service, which is in ham_dx_cluster.group_dx_service and so may call ham.dx.spot.push_spot_batch. Writes nothing: the spot file is read into memory.
+ProtectProc=invisible
+ProcSubset=pid
+UMask=0027
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+SystemCallArchitectures=native
+Type=oneshot
+User=hamsd_dx_daemon
+Group=hamsd_dx_daemon
+WorkingDirectory=/opt/hams/daemons/wwff_spots
+
+# Reads SYSTEM_USER_AGENT and WWFF_SPOTS_URL (a public default) and reaches Odoo through hams_config (ODOO_URL, DB_NAME and the key file); no other secret is loaded.
+EnvironmentFile=/opt/hams/etc/common.env
+Environment="ODOO_USER=dx_daemon_service"
+Environment="ODOO_KEY_FILE=/opt/hams/etc/keys/dx_daemon/dx_daemon_service.key"
+Environment="PYTHONPATH=/opt/hams/daemons"
+
+# Web Bot Auth: this account signs its requests to third-party servers with its own key (daemons/web_bot_auth.py); the
+# public half, hamsd_dx_daemon.jwk, is read by path by web.bot.auth.directory.service and listed in hams.com's key directory.
+ReadWritePaths=/opt/hams/spool/web_bot_auth_keys/hamsd_dx_daemon
+Environment="HAMS_WEB_BOT_AUTH_KEY_FILE=/opt/hams/spool/web_bot_auth_keys/hamsd_dx_daemon/hamsd_dx_daemon.key"
+ExecStartPre=/usr/bin/python3 /opt/hams/daemons/web_bot_auth.py ensure-key --key-file /opt/hams/spool/web_bot_auth_keys/hamsd_dx_daemon/hamsd_dx_daemon.key --jwk-file /opt/hams/spool/web_bot_auth_keys/hamsd_dx_daemon/hamsd_dx_daemon.jwk
+ExecStart=/usr/bin/python3 /opt/hams/daemons/wwff_spots/main.py
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=wwff.spots
+""",
+            "owner": "root:root",
+            "mode": "644",
+            "environments": ["prod", "test"],
+        },
+        {
+            "path": "/opt/hams/systemd/wwff.spots.timer",
+            "external_fetch": "activates wwff.spots.service",
+            "content": """\
+[Unit]
+Description=WWFF Spotline spots, every minute (the feed allows one fetch per 30 seconds)
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=1min
+AccuracySec=5s
 
 [Install]
 WantedBy=timers.target
