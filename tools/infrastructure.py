@@ -3866,6 +3866,27 @@ MANIFEST = {
             "recursive_owner": True,
             "environments": ["prod"],
         },
+        # The session files the SFU writes (hams_com daemons/hams_simulated_band/src/session_log.rs). Odoo's scan
+        # (ham_simulated_band, account odoo, a member of hamsd_simband) renames each logged file into done/ or a refused one
+        # into failed/, so these three are group writable and setgid; the recordings beside them stay read-only to odoo.
+        {
+            "path": "/var/lib/hams/qso_recordings/sessions",
+            "owner": "hamsd_simband:hamsd_simband",
+            "provision_mode": "2770",
+            "environments": ["prod"],
+        },
+        {
+            "path": "/var/lib/hams/qso_recordings/sessions/done",
+            "owner": "hamsd_simband:hamsd_simband",
+            "provision_mode": "2770",
+            "environments": ["prod"],
+        },
+        {
+            "path": "/var/lib/hams/qso_recordings/sessions/failed",
+            "owner": "hamsd_simband:hamsd_simband",
+            "provision_mode": "2770",
+            "environments": ["prod"],
+        },
         {
             # The band server's hand-placed secrets: band_bot_keys (HAMS_BAND_BOT_KEYS_FILE, one name:secret line per bot
             # host, minted with daemons/hams_simulated_band/tools/new_bot_key.sh) and, where a host sets it, the identity
@@ -12401,6 +12422,8 @@ WantedBy=timers.target
                 "/opt/hams/spool",
                 # Odoo deletes a pruned or refused release file here (ham_relay_bridge/relay_files.py). "-": created by hand once.
                 "-/var/lib/hams/relay_files",
+                # The Simulated Band session log scan moves session files into done/ and failed/ (see "directories").
+                "-/var/lib/hams/qso_recordings/sessions",
             ],
             # The hams_rpc_guard Unix socket (/run/odoo/rpc.sock, odoo.conf below): systemd creates /run/odoo owned by odoo and
             # it must be 0755 (0750 keeps every hamsd daemon user out of it); the socket's group is hamsd (odoo.conf), which Odoo
