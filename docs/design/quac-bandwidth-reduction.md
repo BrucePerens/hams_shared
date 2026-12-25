@@ -17,6 +17,33 @@ Recommended order: measure how much traffic repeats; finish the base protocol; a
 
 Airtime figures below are arithmetic (bytes divided by link speed, ignoring packet overhead of about 1%) unless marked "estimate". Sizes marked "measured" were compressed on 2026-12-25 from files in our repositories. They describe those files only, not typical traffic. Effort is S (hundreds of lines of code), M (one to three thousand) or L (more), all estimates. The existing crate is about 2,600 lines.
 
+## Does this overlap reliable broadcast?
+
+Partly, mostly in one-to-many. Our reliable broadcast (HAM-0006, design note `hams-net-reliable-broadcast.md`) already sends signed, versioned files to many stations. HAM-0029 leaves the small must-hold files on it (s. 12.5, 12.11 point 4). Keep that split:
+
+| | Reliable broadcast (HAM-0006) | QUAC (HAM-0029) |
+|---|---|---|
+| Job | **push** what must arrive | **pull** what someone wants; broadcast cacheable content when convenient |
+| Examples | revocation lists, host table, routing and grant lists | web pages, files, maps, software |
+| Who gets it | stations that subscribed, plus flooding between routers | whoever asks, or happens to hear |
+| If missed | catch-up: compare version numbers, fetch | ask again if still wanted |
+
+**This proposal adds no second push or subscription mechanism.** Where something below must reach every cache (a block list, a group's member list), it is a HAM-0006 channel. A mirror set is an operator's choice of what to fetch; its new versions are announced over HAM-0006 (s. 12.11 point 5).
+
+**Shared pieces, each specified once:**
+- **Deltas:** HAM-0006 s. 4 format 1, a zstd "patch-from" patch (feature 3).
+- **Loss repair:** one design for large one-to-many transfers, used by both (feature 4).
+
+**What could be merged, and the cost.**
+
+| Merge | Gain | Cost | Advice |
+|---|---|---|---|
+| Fetch HAM-0006's whole files over QUAC instead of plain HTTP | fewer turnarounds; caches help | small once QUAC works; no change to signed messages; HTTP stays until then | yes, later |
+| One chunk and repair format | one thing to build and test | small now, because neither is built | yes |
+| One signed format: a HAM-0006 head and a QUAC object header say nearly the same thing (name, version, hash, signer, signature) | one verification path; any cache could serve channel files | large: HAM-0006 messages are built in Rust and Python, with a router program, OpenWrt package and test vectors. The two differ in signature encoding, fingerprint and version sizes, naming, and expiry | not now |
+
+HAM-0006 is itself only partly built: its chunked sending with repair is planned, not written.
+
 ## 1. Fast-link mode
 
 **Exists.** One end sends a "flight" of at most 16 packets of 1,200 bytes, then waits for an answer (s. 7). Halving the flight after a loss is the only congestion control. There is no flow control, meaning a receiver cannot say "slow down".
@@ -68,7 +95,7 @@ At 1,200 bit/s multiply the times by eight. Pictures, audio and installers are u
 
 ## 3. Delta transfer (send only what changed)
 
-**Exists.** Unchanged files are not resent (s. 8.2 and 12.9), and an unchanged page costs only a new signature (s. 12.3 rule 4). HAM-0006 sends patches for its broadcast files. A page or file that changed *slightly* is sent whole.
+**Exists.** Unchanged files are not resent (s. 8.2 and 12.9), and an unchanged page costs only a new signature (s. 12.3 rule 4). HAM-0006 s. 4 defines a patch format, zstd patch-from (format 1), and its receiving code is built. A page or file that changed *slightly* is sent whole.
 
 **Measured**, using zstd with the old version as its reference: an edit of about 500 changed lines in the 27,107-byte script sent 4,854 bytes instead of 7,567. A six-line edit to the RFC sent 834 bytes instead of 38,090 (at 9600 bit/s, under 1 s instead of 32 s).
 
@@ -76,25 +103,27 @@ At 1,200 bit/s multiply the times by eight. Pictures, audio and installers are u
 
 **Options.** (a) The reader names the version it holds, and the sender computes a delta. (b) The origin prepares deltas from its last few versions and signs them, so any cache can serve them. (c) Split files into content-defined chunks and fetch only new chunks.
 
+**Reuse of HAM-0006.** Use its format 1 unchanged, so there is one patch decoder. It suits the files measured here. Its limits (1 MiB result, 64 KiB per message, 8 MiB window) belong to broadcast messages; QUAC needs its own. For files larger than about 8 MiB, such as installers, I have not verified that it suits: the decoder's memory grows with the window, which matters on small routers. Measure before promising large-file deltas. One difference: HAM-0006 patches from the previous version number, while QUAC would name the old file by its hash.
+
 **Recommendation:** (b). The reader rebuilds the file and checks the full hash, so a wrong delta cannot get through. It works over broadcast, costs caches no computing, and the 4-byte "what I saw last" hint already identifies the old page (s. 4.1). Chunking adds lists of hashes that cost airtime. Related work: RFC 9842 (checked, September 2025) does this for ordinary HTTP, naming the dictionary by SHA-256 and restricting it to the same site; we should copy that restriction. RFC 3229 (checked) is an older delta scheme for HTTP.
 
 **Effort:** M. **Depends on:** 2.
 
 ## 4. One-to-many with loss repair
 
-**Exists on paper.** A station may broadcast a signed object or file; listeners check it and fetch any missing bytes one at a time (s. 12.5). HAM-0006 has its own reliable broadcast for small control files.
+**Exists on paper, twice.** A QUAC station may broadcast a signed object or file; listeners check it and fetch missing bytes one at a time (s. 12.5). HAM-0006's design note (s. 2.4) plans numbered 1,000-byte chunks, to a local multicast group where there is one; listeners report gaps after a random delay, stay quiet if they hear the repair first, and fall back to HTTP after three rounds. Neither is built.
 
-**Missing.** Shared repair. With independent losses, 20 listeners each losing 10% of packets will between them miss about 88% of the parts (computed), so resending "whatever anyone missed" resends nearly everything. IP multicast is not specified at all.
+**Missing.** One shared repair design, and a multicast specification for QUAC.
 
-**Effect.** A 100,000-byte file to 20 readers at 9600 bit/s is about 28 minutes sent one by one and 83 seconds broadcast once. With repair packets that any listener can use for any gap, I estimate about 20% extra, or about 100 seconds in all.
+**Effect.** A 100,000-byte file to 20 readers at 9600 bit/s is about 28 minutes sent one by one and 83 seconds broadcast once with no loss. If each listener independently loses 10% of packets, about 88% of the packets are missed by *someone* (computed), so repeating the gaps brings it to roughly 160 seconds or somewhat more. With error-correcting parts that any listener can use for any gap, I estimate about 100 seconds.
 
 **Ham use:** nets, emergency bulletins and map sets to everyone listening. **Company use:** software updates and video files to many machines or screens.
 
-**Options.** (a) Listeners report gaps and the sender repeats them. (b) Send extra error-correcting parts (forward error correction) so that any sufficient set rebuilds the file. (c) Both: some extra parts first, then more on request.
+**Options.** (a) Listeners report gaps and the sender repeats them. (b) Send extra error-correcting parts (forward error correction) so that any sufficient set rebuilds the file. (c) Both.
 
-**Recommendation:** (c), with plain Reed-Solomon coding over blocks. The signature or hash check stays as it is, so a bad sender can waste time but cannot forge content. The same packets work on IP multicast, with a rate limit set by the operator. Prior work: FLUTE (RFC 6726, checked: one-way file delivery, suited to multicast) and NORM (RFC 5740, checked: multicast repair by negative acknowledgement, with error correction). We should borrow their repair design, not their packet formats. RaptorQ (RFC 6330) is more efficient, but check its patent declarations first (unchecked).
+**Recommendation:** write the repair design once, starting from HAM-0006's planned chunk and gap-report scheme (a), and use it for both: the chunks carry either a HAM-0006 file or a QUAC object, named by hash. Each keeps its own signature or hash check, so a bad sender can waste time but cannot forge content. Reserve a chunk type for error-correcting parts and add them, making (c), when measurement shows many listeners with losses; this matches the note's deferral (decision D5). Settle one difference then: HAM-0006's design puts the sender's callsign in every frame, QUAC only in the first part of a transmission. Prior work: FLUTE (RFC 6726, checked: one-way file delivery) and NORM (RFC 5740, checked: multicast repair by negative acknowledgement, with error correction); borrow their repair ideas, not their packet formats. RaptorQ (RFC 6330) is one error-correcting code, already considered in the note; check its patent declarations before use (unchecked).
 
-**Effort:** M. **Depends on:** s. 12.5.
+**Effort:** M, once for both. **Depends on:** s. 12.5; HAM-0006 phase 2.
 
 ## 5. Finding and steering to caches
 
@@ -145,7 +174,7 @@ A clear class in a company means anyone on the network path can read it (s. 11.4
 - (b) Trusted caches check membership. The origin signs the content with a group name and signs the group's member list. A cache serves it only to a reader whose certificate is on the current list. The reader's signed hello already proves who is asking.
 - (c) Encrypt the file once with a group key; anyone may cache it, and only members can open it. The key is delivered over the encrypted class. Never on radio.
 
-**Recommendation:** (b) first; (c) only if a company needs caches it does not trust. With (b), every such cache is trusted with the content, anyone on the path of a clear link can still read it, removal from the group takes effect only when the cache has the new list, and it is never broadcast. **On ham radio nothing restricts reading**: (b) only controls who can cause a transmission. A club must treat such content as public once it has been on the air.
+**Recommendation:** (b) first; (c) only if a company needs caches it does not trust. With (b), every such cache is trusted with the content, anyone on the path of a clear link can still read it, removal from the group takes effect only when the cache has the new list, and it is never broadcast. The member list travels as a HAM-0006 channel, which anyone can read, so it shows who is in the group. **On ham radio nothing restricts reading**: (b) only controls who can cause a transmission. A club must treat such content as public once it has been on the air.
 
 **Effect:** for a group of N readers behind one cache, the upstream link carries the file once instead of N times. **Effort:** M. **Depends on:** 5; a change to s. 12.7.
 
@@ -158,7 +187,7 @@ A clear class in a company means anyone on the network path can read it (s. 11.4
 | Need | Recommendation |
 |---|---|
 | Limits | Disk quota, per-reader rate and largest cacheable file. |
-| Purge | A local "remove this address or hash now" command. A network-wide block list for hashes stays open (question 14). |
+| Purge | A local "remove this address or hash now" command. A network-wide block list for hashes stays open (question 14); if adopted, carry it as a HAM-0006 channel. |
 | Hit rates | Count bytes from cache, bytes from origin, and repair bytes. Without these nobody can tell whether it pays. |
 | Logs | Totals by default. Per-reader address logs only if the operator turns them on, with a short life; they record who read what. Keep whatever station-identification log amateur rules require (HAM-0003). |
 | Revocation | As specified. In QUAC, holding no list means "not revoked", so a radio network works without internet. An organisation may want the opposite; make it a setting of the organisation profile only. |
@@ -202,7 +231,7 @@ Encrypted traffic cannot be measured this way without inspecting it, so use serv
 | 1 | Finish the base: s. 7, real sockets, file lists, s. 8 | needed by all |
 | 2 | Compression; hash-named files and caches; configured cache; counters and purge (2, 5, 8) | largest likely gain for least work |
 | 3 | Delta (3) | builds on stage 2 |
-| 4 | Broadcast with repair (4) | the main ham gain |
+| 4 | One repair design for HAM-0006 and QUAC broadcast (4) | the main ham gain; earlier if HAM-0006 needs it first |
 | 5 | Fast links (1) | large; needed for company use |
 | 6 | Organisation profile (6), then group content (7) | only if there is a user |
 
