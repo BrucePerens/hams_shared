@@ -103,6 +103,27 @@ def _write_os_release(path, id_line=None, codename_line=None):
             f.write(f'VERSION_CODENAME={codename_line}\n')
 
 
+class SimulatedBandSessionLogDirectoryTests(unittest.TestCase):
+    """Odoo's session log scan renames sessions/<id>.json into done/ or failed/ (hams_com
+    ham_simulated_band). It needs group write on the three directories and a writable mount."""
+
+    ROOT = "/var/lib/hams/qso_recordings"
+
+    def test_the_session_directories_are_group_writable_by_odoo(self):
+        dirs = {d["path"]: d for d in infra.MANIFEST["directories"]}
+        for sub in ("sessions", "sessions/done", "sessions/failed"):
+            entry = dirs[f"{self.ROOT}/{sub}"]
+            self.assertEqual(entry["owner"], "hamsd_simband:hamsd_simband")
+            self.assertEqual(entry["provision_mode"], "2770")
+            self.assertEqual(entry["environments"], ["prod"])
+
+    def test_odoo_may_write_the_session_files_and_not_the_recordings(self):
+        paths = infra.MANIFEST["systemd_odoo_override"]["Service"]["ReadWritePaths"]
+        self.assertIn(f"-{self.ROOT}/sessions", paths)
+        self.assertNotIn(self.ROOT, paths)
+        self.assertNotIn(f"-{self.ROOT}", paths)
+
+
 class GetPgBinTests(_SafePatchTestCase):
     def test_picks_the_highest_numeric_major_version_not_the_lexicographically_last_path(self):
         # A bare `sorted(paths)[-1]` ranks "9.6" above "14" and "12" (string
