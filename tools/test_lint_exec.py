@@ -592,6 +592,11 @@ class RunLintersCommandLineTests(unittest.TestCase):
         none = self._run("--list", "--only", "no_such_step_anywhere")
         self.assertEqual(none.stdout.strip(), "")
 
+    def test_only_that_matches_no_step_fails_instead_of_passing(self):
+        res = self._run("mod_a", "--only", "no_such_step_anywhere")
+        self.assertEqual(res.returncode, 2, res.stdout + res.stderr)
+        self.assertIn("no step has that name", res.stderr)
+
     def test_skip_removes_a_step(self):
         res = self._run("--list", "--skip", "check_burn_list")
         self.assertNotIn("check_burn_list", res.stdout.split("\n"))

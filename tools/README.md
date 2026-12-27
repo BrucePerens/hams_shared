@@ -6155,7 +6155,7 @@ Every class of the tools that is not a function, with its fields, who creates it
 
 | Field | Type / initial | Meaning |
 |---|---|---|
-| `name` | `str = -` | Step name; unique in a run and used by `--only`. |
+| `name` | `str = -` | Step name; unique in a run and used by `--only` (a run whose `--only` names match no step exits 2; `--list` does not). |
 | `argv` | `list = None` | Command line; None for a step whose outcome is known at build time (then `static_output` is printed and the step counts as failed). |
 | `cwd` | `str = None` | Working directory of the command. |
 | `env` | `dict = None` | Environment overrides for the command. |
