@@ -3770,7 +3770,7 @@ Arguments: `args` (with `json`, bool) and `out`. Each record's state comes from 
 
 ### `[@ANCHOR: agent_procs:orphan_reason]` `orphan_reason(info, table, min_age, now, boot)`
 
-Purpose: why one process is an orphan of an agent worktree, or `None`. Needs: older than `min_age` seconds, cwd under `AGENT_WORK_ROOT` (`/storage/agent_work`), and either the cwd is deleted (`<path> (deleted)`) or the parent is the systemd user manager. Test: `test_agent_procs.py`.
+Purpose: why one process is an orphan of an agent worktree, or `None`. Needs: older than `min_age` seconds, cwd under `AGENT_WORK_ROOT` (`/storage/agent_work`) and either deleted (`<path> (deleted)`) or the parent is the systemd user manager; or cwd under `HOME_WORK_ROOT` (`~/agent_work`) inside a worktree that has been removed. Test: `test_agent_procs.py`.
 
 ### `[@ANCHOR: agent_procs:find_orphans]` `find_orphans(table, min_age=900, directory=None)`
 

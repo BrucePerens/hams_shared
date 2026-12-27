@@ -28,6 +28,7 @@ pattern search never lists the searcher, its ancestors or its descendants. Pure 
     agent_procs.py cpu-status                              box load, running agent/gate jobs, CPU weights (jobs run in a scope with CPUWeight 20; the gate's 400)
     agent_procs.py reap   [--min-age S] [--apply] [--force]   your orphans: cwd a deleted path under /storage/agent_work, or
                           parent the systemd user manager and cwd under it, older than 900 s; dry run unless --apply
+                          (under ~/agent_work, where agents are live, only processes of a removed worktree)
     agent_procs.py stop   NAME [--grace S] [--force]          SIGTERM the job's process group; SIGKILL only with --force
     agent_procs.py kill-pid PID (--start-time T | --cwd-under PATH) [--grace S] [--force]    one exact, verified pid
 
@@ -86,6 +87,7 @@ AGENT_CPU_WEIGHT = 20
 GATE_TAGS = ("round_gate", "cycle_run")
 KILL_GRACE = 10
 AGENT_WORK_ROOT = "/storage/agent_work"
+HOME_WORK_ROOT = os.path.expanduser("~/agent_work")  # new_agent_worktree.py's default root
 DEFAULT_MIN_AGE = 900
 EX_TIMEOUT_JOB = 124
 POLL_INTERVAL = 0.5
@@ -1240,15 +1242,23 @@ def cmd_cpu_status(args, out=sys.stdout):
 
 # [@ANCHOR: agent_procs:orphan_reason]
 def orphan_reason(info, table, min_age, now, boot):
-    """Why `info` is an orphan of an agent worktree, or `None`. It must be older than `min_age` seconds, have its cwd under
-    `AGENT_WORK_ROOT`, and either that cwd is deleted (`/proc/PID/cwd` reads `<path> (deleted)`), or its parent (in `table`)
-    is a systemd user manager (comm `systemd`, not pid 1, same user): the agent that started it is gone."""
+    """Why `info` is an orphan of an agent worktree, or `None`. It must be older than `min_age` seconds. Under
+    `AGENT_WORK_ROOT`: its cwd is deleted (`/proc/PID/cwd` reads `<path> (deleted)`), or its parent (in `table`) is a systemd user
+    manager (comm `systemd`, not pid 1, same user): the agent that started it is gone. Under `HOME_WORK_ROOT`, where live agents
+    work and detach processes: only when the whole worktree (`<root>/<job>/<tree>`) holding its cwd is gone."""
     cwd = info.cwd or ""
     deleted = cwd.endswith(" (deleted)")
-    if not is_under(cwd[:-len(" (deleted)")] if deleted else cwd, AGENT_WORK_ROOT):
+    path = cwd[:-len(" (deleted)")] if deleted else cwd
+    home = is_under(path, HOME_WORK_ROOT)
+    if not (home or is_under(path, AGENT_WORK_ROOT)):
         return None
     if now - (boot + info.start_ticks / CLK_TCK) < min_age:
         return None
+    if home:
+        parts = os.path.relpath(path, HOME_WORK_ROOT).split(os.sep)[:2]
+        if not deleted or os.path.isdir(os.path.join(HOME_WORK_ROOT, *parts)):
+            return None
+        return "its worktree was removed"
     if deleted:
         return "its working directory was deleted"
     parent = table.get(info.ppid)
