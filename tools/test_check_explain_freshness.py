@@ -134,6 +134,11 @@ class ExplainFreshnessTest(unittest.TestCase):
         self.commit("behaviour")
         self.assertEqual(cef.main([self.root]), 1)
 
+    # Tests [@ANCHOR: check_explain_freshness:check_docs]
+    def test_the_full_name_wins_over_the_bare_name(self):
+        self.assertEqual(cef._keys("mod:guard"), ("mod:guard", "guard"))
+        self.assertEqual(cef._keys("bare_name"), ("bare_name",))
+
     # Tests [@ANCHOR: check_explain_freshness:write_recheck_list]
     def test_recheck_list_names_stale_section_anchor_code_and_watched_file(self):
         out = os.path.join(self.tmp.name, "reports", "EXPLAIN_RECHECK.md")

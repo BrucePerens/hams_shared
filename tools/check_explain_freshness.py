@@ -130,8 +130,9 @@ def _roots(com_root):
 
 
 def _keys(name):
-    """A doc citation `module:name` matches a code anchor written `module:name` or just `name` (the module is then the file's)."""
-    return {name, name.split(":", 1)[-1]}
+    """A doc citation `module:name` matches a code anchor written `module:name` or just `name` (the module is then the file's).
+    The full name comes first: a set here made the findings vary from run to run when both forms are defined."""
+    return tuple(dict.fromkeys((name, name.split(":", 1)[-1])))
 
 
 def _anchor_state(name, sha, when, index, memo):
@@ -269,7 +270,7 @@ def for_files(com_root, files):
         with open(doc_path, encoding="utf-8") as handle:
             sections = parse_doc(handle.read())
         for s in sections:
-            hits = sorted(n for n in s["anchors"] if _keys(n) & set(defined))
+            hits = sorted(n for n in s["anchors"] if any(k in defined for k in _keys(n)))
             if not hits:
                 continue
             when = _commit_time(roots, s["sha"]) if s["sha"] else None
