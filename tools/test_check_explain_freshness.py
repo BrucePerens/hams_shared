@@ -17,6 +17,9 @@ def git(root, *args):
 class ExplainFreshnessTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
+        saved = cef.CACHE_PATH
+        self.addCleanup(setattr, cef, "CACHE_PATH", saved)
+        cef.CACHE_PATH = os.path.join(self.tmp.name, "cache", "hashes.json")
         self.root = os.path.join(self.tmp.name, "hams_com")
         os.makedirs(os.path.join(self.root, "docs", "explain"))
         os.makedirs(os.path.join(self.root, "mod", "security"))
@@ -90,6 +93,7 @@ class ExplainFreshnessTest(unittest.TestCase):
     def test_many_citations_of_one_file_hash_it_once_per_revision(self):
         doc = f"# Doc\nRead against: {self.sha}\n\n## A\n{A}mod:guard] and {A}bare_name].\n\n## B\n{A}mod:guard] again, {A}bare_name].\n"
         self.write("docs/explain/doc.md", doc)
+        self.write("mod/code.py", CODE + "# a comment, so the old revision is different content\n")
         self.commit("many")
         real, parses = cef.ccf.anchor_hashes_from_text, []
 
@@ -138,6 +142,32 @@ class ExplainFreshnessTest(unittest.TestCase):
     def test_the_full_name_wins_over_the_bare_name(self):
         self.assertEqual(cef._keys("mod:guard"), ("mod:guard", "guard"))
         self.assertEqual(cef._keys("bare_name"), ("bare_name",))
+
+    # Tests [@ANCHOR: check_explain_freshness:hash_cache]
+    def test_hash_cache_is_reused_between_runs_and_still_sees_changes(self):
+        real, parses = cef.ccf.anchor_hashes_from_text, []
+
+        def counting(text, path, *args):
+            parses.append(path)
+            return real(text, path, *args)
+
+        cef.ccf.anchor_hashes_from_text = counting
+        self.addCleanup(setattr, cef.ccf, "anchor_hashes_from_text", real)
+        self.assertEqual(cef.check_docs(self.root)[0], [])
+        self.assertTrue(parses)
+        del parses[:]
+        self.assertEqual(cef.check_docs(self.root)[0], [])
+        self.assertEqual(parses, [], "unchanged content is not parsed again")
+        self.write("mod/code.py", CODE.replace("is_adult", "is_minor"))
+        self.commit("behaviour")
+        self.assertIn("mod:guard: stale", "\n".join(cef.check_docs(self.root)[0]))
+
+    def test_damaged_or_outdated_cache_is_ignored(self):
+        os.makedirs(os.path.dirname(cef.CACHE_PATH))
+        for text in ("not json", '{"stamp": "old", "entries": {}}', "[]"):
+            with open(cef.CACHE_PATH, "w", encoding="utf-8") as handle:
+                handle.write(text)
+            self.assertEqual(cef.check_docs(self.root)[0], [])
 
     # Tests [@ANCHOR: check_explain_freshness:write_recheck_list]
     def test_recheck_list_names_stale_section_anchor_code_and_watched_file(self):

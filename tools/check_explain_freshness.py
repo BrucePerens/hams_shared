@@ -23,13 +23,19 @@ Advisory (lint_advisory.ADVISORY_STEPS): exit 1 lists problems, never blocks a m
 """
 
 import argparse
+import contextlib
 import fnmatch
 import glob
+import hashlib
+import json
 import os
 import re
 import sys
+import tempfile
 
 import check_claims_freshness as ccf
+import check_function_test_anchors as cfta
+import claim_normalizers as cn
 import verify_anchors as va
 
 READ_RE = re.compile(r"^\s*Read against:\s*`?([0-9a-fA-F]{7,40})`?")
@@ -85,6 +91,54 @@ def parse_doc(text):
 
 _REV_MEMO = {}
 _TIME_MEMO = {}
+_DIFF_MEMO = {}
+
+CACHE_PATH = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "hams", "explain_hashes.json")
+
+
+def _hasher_stamp():
+    """Changes whenever the code that computes the hashes (or the Python it runs on) does."""
+    digest = hashlib.sha256(sys.version.encode("utf-8"))
+    for module in (ccf, cn, cfta, va):
+        with open(module.__file__, "rb") as handle:
+            digest.update(handle.read())
+    return digest.hexdigest()
+
+
+# [@ANCHOR: check_explain_freshness:hash_cache]
+@contextlib.contextmanager
+def _hash_cache():
+    """While active, ccf.anchor_hashes_from_text keeps its results on disk, keyed by language and file content, so an
+    unchanged file or old revision is parsed once per machine, not once per run. The file holds only what the last run used."""
+    parse = ccf.anchor_hashes_from_text
+    stamp = _hasher_stamp()
+    try:
+        with open(CACHE_PATH, encoding="utf-8") as handle:
+            stored = json.load(handle)
+        old = stored["entries"] if stored["stamp"] == stamp else {}
+    except (OSError, ValueError, KeyError, TypeError):
+        old = {}
+    used = {}
+
+    def cached(content, path, wanted=None):  # every anchor is kept: the next run may want others
+        key = hashlib.sha256(f"{cn.language_for_path(path)}\0{content}".encode("utf-8", "replace")).hexdigest()
+        if key not in used:
+            used[key] = old[key] if key in old else {name: list(h) for name, h in parse(content, path).items()}
+        return {name: ccf.Hashes(*h) for name, h in used[key].items()}
+
+    ccf.anchor_hashes_from_text = cached
+    try:
+        yield
+    finally:
+        ccf.anchor_hashes_from_text = parse
+    if used != old:
+        try:
+            os.makedirs(os.path.dirname(CACHE_PATH), exist_ok=True)
+            with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=os.path.dirname(CACHE_PATH), delete=False) as handle:
+                json.dump({"stamp": stamp, "entries": used}, handle)
+            os.replace(handle.name, CACHE_PATH)
+        except OSError as error:
+            print(f"[*] explain hash cache not saved: {error}", file=sys.stderr)
 
 
 def _rev_in(root, sha, when):
@@ -151,23 +205,28 @@ def _anchor_state(name, sha, when, index, memo):
 
 
 def _watched_changes(roots, sha, when, globs):
+    """Paths changed since the read sha that match a glob. One `git diff` per checkout and revision, one regex per glob list:
+    sixty lists against thousands of changed paths was millions of fnmatch calls."""
+    match = re.compile("|".join(fnmatch.translate(g) for g in globs) or r"(?!)").match
     changed = []
     for root in roots:
         rev = _rev_in(root, sha, when)
-        out = ccf._git_out(root, "diff", "--name-only", rev, "HEAD") if rev else None
+        key = (root, rev)
+        if key not in _DIFF_MEMO:
+            out = ccf._git_out(root, "diff", "--name-only", rev, "HEAD") if rev else None
+            _DIFF_MEMO[key] = (out or "").splitlines()
         prefix = "hams_open/hams_shared/" if root.endswith("hams_shared") else "hams_open/" if root.endswith("hams_open") else ""
-        for rel in (out or "").splitlines():
-            if any(fnmatch.fnmatch(rel, g) or fnmatch.fnmatch(prefix + rel, g) for g in globs):
-                changed.append(prefix + rel)
+        changed += [prefix + rel for rel in _DIFF_MEMO[key] if match(rel) or (prefix and match(prefix + rel))]
     return changed
 
 
-def _scan(com_root):
+def _scan_uncached(com_root):
     """(records, skipped doc names, unbound count). A record is one explain section with findings: {doc, heading, start, end, sha,
     lines (problem text), anchors [(name, state, code path or "")], watched [rel path]}. A finding is a stale or missing anchor, a changed
     watched file, or a section citing anchors with no `Read against:`."""
     _REV_MEMO.clear()
     _TIME_MEMO.clear()
+    _DIFF_MEMO.clear()
     roots = _roots(com_root)
     docs = sorted(glob.glob(os.path.join(com_root, "docs", "explain", "*.md")))
     parsed = {}
@@ -212,6 +271,11 @@ def _scan(com_root):
                 records.append(record)
     skipped = [os.path.basename(p) for p in docs if p not in parsed]
     return records, skipped, unbound
+
+
+def _scan(com_root):
+    with _hash_cache():
+        return _scan_uncached(com_root)
 
 
 # [@ANCHOR: check_explain_freshness:check_docs]
