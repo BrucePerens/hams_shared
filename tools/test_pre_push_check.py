@@ -21,6 +21,33 @@ class PrePushCheckTests(unittest.TestCase):
         self.assertIn("NO DIRECT", ppc.main_push_problem(["README.md"], {}, has_anchor=lambda path: True))  # anchor docs need the PR lint
         self.assertIsNone(ppc.main_push_problem(["x.py"], {"HAMS_ALLOW_MAIN_PUSH": "1"}))
 
+    def test_renaming_code_into_docs_is_not_a_direct_push(self):
+        repo = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, repo, True)
+
+        def run(*args):
+            return subprocess.run(["git", "-C", repo, "-c", "user.name=t", "-c", "user.email=t@t"] + list(args),
+                                  check=True, capture_output=True, text=True).stdout.strip()
+
+        subprocess.run(["git", "init", "-q", repo], check=True)
+        run("remote", "add", "origin", "https://github.com/BrucePerens/hams_com.git")
+        os.makedirs(os.path.join(repo, "models"))
+        with open(os.path.join(repo, "models", "x.py"), "w") as handle:
+            handle.write("VALUE = 1\n" * 20)
+        run("add", "-A")
+        run("commit", "-q", "-m", "code")
+        base = run("rev-parse", "HEAD")
+        os.makedirs(os.path.join(repo, "docs"))
+        run("mv", "models/x.py", "docs/x.py")
+        run("commit", "-q", "-m", "move")
+        head = run("rev-parse", "HEAD")
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(repo)
+        with unittest.mock.patch.object(ppc, "find_merge_pr", return_value="/x"), \
+                unittest.mock.patch.object(ppc, "check_branch", return_value=True), \
+                unittest.mock.patch.dict(os.environ, {"HAMS_ALLOW_MAIN_PUSH": ""}):
+            self.assertEqual(ppc.main(["p", "refs/heads/main", head, "refs/heads/main", base]), 1)
+
     def test_a_failing_cheap_check_blocks_an_allowed_main_push(self):
         calls = []
         done = subprocess.CompletedProcess([], 0, stdout="", stderr="")
