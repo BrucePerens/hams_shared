@@ -43,6 +43,7 @@ TEST_CRATES = (
     "daemons/ham_codec2",
     "daemons/ham_proxy",
     "daemons/ham_quac",
+    "daemons/ham_quac_nginx",
     "daemons/ham_quac_web",
     "daemons/hams_flow_inspect",
     "daemons/hams_modem_vara",
