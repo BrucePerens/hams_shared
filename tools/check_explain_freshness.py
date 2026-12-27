@@ -91,6 +91,7 @@ def parse_doc(text):
 
 _REV_MEMO = {}
 _TIME_MEMO = {}
+_DIFF_MEMO = {}
 
 CACHE_PATH = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "hams", "explain_hashes.json")
 
@@ -203,14 +204,18 @@ def _anchor_state(name, sha, when, index, memo):
 
 
 def _watched_changes(roots, sha, when, globs):
+    """Paths changed since the read sha that match a glob. One `git diff` per checkout and revision, one regex per glob list:
+    sixty lists against thousands of changed paths was millions of fnmatch calls."""
+    match = re.compile("|".join(fnmatch.translate(g) for g in globs) or r"(?!)").match
     changed = []
     for root in roots:
         rev = _rev_in(root, sha, when)
-        out = ccf._git_out(root, "diff", "--name-only", rev, "HEAD") if rev else None
+        key = (root, rev)
+        if key not in _DIFF_MEMO:
+            out = ccf._git_out(root, "diff", "--name-only", rev, "HEAD") if rev else None
+            _DIFF_MEMO[key] = (out or "").splitlines()
         prefix = "hams_open/hams_shared/" if root.endswith("hams_shared") else "hams_open/" if root.endswith("hams_open") else ""
-        for rel in (out or "").splitlines():
-            if any(fnmatch.fnmatch(rel, g) or fnmatch.fnmatch(prefix + rel, g) for g in globs):
-                changed.append(prefix + rel)
+        changed += [prefix + rel for rel in _DIFF_MEMO[key] if match(rel) or (prefix and match(prefix + rel))]
     return changed
 
 
@@ -220,6 +225,7 @@ def _scan_uncached(com_root):
     watched file, or a section citing anchors with no `Read against:`."""
     _REV_MEMO.clear()
     _TIME_MEMO.clear()
+    _DIFF_MEMO.clear()
     roots = _roots(com_root)
     docs = sorted(glob.glob(os.path.join(com_root, "docs", "explain", "*.md")))
     parsed = {}
