@@ -1416,9 +1416,11 @@ class ReapTests(ProcTestCase):
         super().setUp()
         self.root = os.path.join(self.tmp, "agent_work")
         os.makedirs(self.root)
-        old = ap.AGENT_WORK_ROOT
-        ap.AGENT_WORK_ROOT = self.root
-        self.addCleanup(setattr, ap, "AGENT_WORK_ROOT", old)
+        self.home_root = os.path.join(self.tmp, "home_agent_work")
+        os.makedirs(self.home_root)
+        for name, value in (("AGENT_WORK_ROOT", self.root), ("HOME_WORK_ROOT", self.home_root)):  # both: reap must never see a real process
+            self.addCleanup(setattr, ap, name, getattr(ap, name))
+            setattr(ap, name, value)
 
     def work_proc(self, name, token):
         """A python sleeper whose cwd is the directory `name` under the fake agent_work root."""
@@ -1465,13 +1467,22 @@ class ReapTests(ProcTestCase):
         self.assertNotIn(fake_pg.pid, found)
         self.assertEqual([p for p in found if ap.read_proc(p).sid == rec.sid], [])
 
-    def test_orphan_reason_covers_the_default_worktree_root_under_home(self):
+    def test_under_the_home_root_only_a_removed_worktree_makes_an_orphan(self):
         now = time.time()
         boot = ap.boot_time()
-        info = ap.ProcInfo(pid=778, ppid=999, pgid=778, sid=778, uid=os.getuid(), user="me", state="S",
-                           start_ticks=int((now - 5000 - boot) * ap.CLK_TCK), comm="x", argv=("x",),
-                           cwd=os.path.expanduser("~/agent_work/job/hams_com") + " (deleted)")
-        self.assertIn("deleted", ap.orphan_reason(info, {}, 900, now, boot))
+        sysd = ap.ProcInfo(777, 1, 777, 777, os.getuid(), "me", "S", 1, "systemd", ("/lib/systemd/systemd", "--user"), "/")
+        tree = os.path.join(self.home_root, "job", "hams_com")
+        os.makedirs(tree)
+
+        def reason(cwd):
+            info = ap.ProcInfo(pid=778, ppid=777, pgid=778, sid=778, uid=os.getuid(), user="me", state="S",
+                               start_ticks=int((now - 5000 - boot) * ap.CLK_TCK), comm="x", argv=("x",), cwd=cwd)
+            return ap.orphan_reason(info, {777: sysd}, 900, now, boot)
+
+        self.assertIsNone(reason(tree))  # a live agent's detached process
+        self.assertIsNone(reason(os.path.join(tree, "scratch") + " (deleted)"))
+        shutil.rmtree(tree)
+        self.assertIn("removed", reason(tree + " (deleted)"))
 
     def test_orphan_reason_rules(self):
         now = time.time()
