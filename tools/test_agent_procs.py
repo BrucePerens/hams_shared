@@ -1465,6 +1465,14 @@ class ReapTests(ProcTestCase):
         self.assertNotIn(fake_pg.pid, found)
         self.assertEqual([p for p in found if ap.read_proc(p).sid == rec.sid], [])
 
+    def test_orphan_reason_covers_the_default_worktree_root_under_home(self):
+        now = time.time()
+        boot = ap.boot_time()
+        info = ap.ProcInfo(pid=778, ppid=999, pgid=778, sid=778, uid=os.getuid(), user="me", state="S",
+                           start_ticks=int((now - 5000 - boot) * ap.CLK_TCK), comm="x", argv=("x",),
+                           cwd=os.path.expanduser("~/agent_work/job/hams_com") + " (deleted)")
+        self.assertIn("deleted", ap.orphan_reason(info, {}, 900, now, boot))
+
     def test_orphan_reason_rules(self):
         now = time.time()
         boot = ap.boot_time()
