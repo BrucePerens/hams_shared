@@ -1380,6 +1380,7 @@ ROTATED_KEY_RELOAD_POLICY = {
     "ham.dx.daemon.service": ("hams_config", "daemons/ham_dx_daemon/main.py: one client for the flusher, short call timeout."),
     "noaa-swpc-sync.service": ("hams_config", "daemons/noaa_swpc_sync/main.py."),
     "propagation-predict.service": ("hams_config", "daemons/propagation_predict/main.py: one get_odoo_client() for the poll loop."),
+    "nec-antenna.service": ("hams_config", "daemons/nec_antenna/main.py: one get_odoo_client() for the poll loop."),
     "pdns.sync.service": ("hams_config", "daemons/pdns_sync/main.py (its PowerDNS key is a different credential, from pdns.env)."),
     "member.cert.service": ("hams_config", "daemons/member_cert/main.py: one get_odoo_client() for the poll loop and the download handler."),
     "backup.worker.service": (
@@ -1629,6 +1630,11 @@ FAMILY_ACCOUNT_UNITS = {
         "environment_files": frozenset({"common.env"}),
     },
     "propagation-predict.service": {
+        "user": "hamsd_space_weather",
+        "environment_files": frozenset({"common.env"}),
+        "no_state": True,
+    },
+    "nec-antenna.service": {
         "user": "hamsd_space_weather",
         "environment_files": frozenset({"common.env"}),
         "no_state": True,
@@ -5002,6 +5008,64 @@ Environment="PYTHONPATH=/opt/hams/daemons"
 ExecStart=/usr/bin/python3 /opt/hams/daemons/propagation_predict/main.py
 
 # Resiliency: with the engine missing every job is published as failed and the callers use their fallback.
+Restart=always
+RestartSec=60
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
+""",
+            "owner": "root:root",
+            "mode": "644",
+            "environments": ["prod", "test"],
+        },
+        {
+            "path": "/opt/hams/systemd/nec-antenna.service",
+            "content": """\
+[Unit]
+Description=Ham Radio Antenna Modelling Daemon (NEC-2, one run at a time)
+After=network.target
+
+[Service]
+# ADR-0070 OS-Level Daemon Restriction
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=true
+PrivateDevices=true
+NoNewPrivileges=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+# Runs under the space-weather account (hamsd_space_weather) and its key (space_weather_service.key): the Odoo side
+# (ham_propagation, ham.antenna.run) lets only that service user claim and publish runs.
+# It fetches nothing from the network. The engine is the distribution's nec2c (GPL, run as a separate program);
+# every run happens in a scratch directory under the private /tmp.
+ProtectProc=invisible
+ProcSubset=pid
+UMask=0027
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+SystemCallArchitectures=native
+Type=simple
+User=hamsd_space_weather
+Group=hamsd_space_weather
+WorkingDirectory=/opt/hams/daemons/nec_antenna
+
+# Odoo JSON2-RPC Credentials (no database, Redis, RabbitMQ or PowerDNS credential is used)
+EnvironmentFile=/opt/hams/etc/common.env
+Environment="ODOO_USER=space_weather_service"
+Environment="ODOO_KEY_FILE=/opt/hams/etc/keys/space_weather/space_weather_service.key"
+Environment="PYTHONPATH=/opt/hams/daemons"
+ExecStart=/usr/bin/python3 /opt/hams/daemons/nec_antenna/main.py
+
+# Resiliency: with the engine missing every run is published as failed and the page says so.
 Restart=always
 RestartSec=60
 StandardOutput=journal
@@ -12063,6 +12127,8 @@ WantedBy=timers.target
         # module's go.mod), so no tarball or toolchain download is needed; gcc comes from
         # build-essential below.
         {"name": "golang-1.24-go", "debian_name": "golang-1.24-go", "environments": ["early_prod"]},
+        # daemons/nec_antenna (hams_com) runs nec2c as a separate program to model members' antennas.
+        {"name": "nec2c", "debian_name": "nec2c", "environments": ["early_prod"]},
         {
             "name": "redis-server",
             "debian_name": "redis-server",

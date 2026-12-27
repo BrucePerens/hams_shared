@@ -5192,6 +5192,7 @@ class ExternalFetchUnitClassificationTests(unittest.TestCase):
         "hams-exception-report@.service": "posts to the local Odoo (ODOO_URL, loopback on hams1) and reads local journals; fetches nothing",
         "gdpr.csv.export.service": "local HTTP export server",
         "propagation-predict.service": "polls the local Odoo and runs the local voacapl engine; fetches nothing",
+        "nec-antenna.service": "polls the local Odoo and runs the local nec2c engine; fetches nothing",
         "hamcall.idx.sync.service": "reads a licensed file already on disk; no timer",
         "hams-auth-gateway.service": "local server",
         "hams-turn.service": "coturn relays only what a credentialed client sends it; fetches nothing from a third party",

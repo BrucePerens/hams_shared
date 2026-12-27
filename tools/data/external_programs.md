@@ -57,6 +57,7 @@ that adds, removes or changes the way the relay uses an external program, or bum
 |---|---|---|---|
 | kopia | backups | v0.23.1 (`binary_manifest.json`) | yes |
 | etcd | coordination | v3.7.4 (`binary_manifest.json`) | yes |
+| nec2c | antenna modelling engine (NEC-2 method of moments), run as a separate program by the server's `nec_antenna` daemon, never linked or copied; GPL (the original NEC-2 is public domain) | distribution package `nec2c` | package updates |
 | cloudflared | tunnel | 2026.10.7 (`binary_manifest.json`) | yes |
 | Odoo, PostgreSQL, Redis, RabbitMQ, Node, Go, Chrome or Chromium with Playwright | production and the test runners | see `hams_shared/tools/provision_build_host.sh`, `requirements-test.txt` and `docs/runbooks/TEST_RUNNERS.md` | pip-audit and package updates |
 
