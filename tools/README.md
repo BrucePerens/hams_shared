@@ -7796,3 +7796,8 @@ Written 2026-11-15. Gate round 112 failed in `cargo build --features test-hooks`
 ### `[@ANCHOR: check_console_sources:main]` `main(argv=None)`
 
 Purpose: validate the console sources. Argument `argv`: optional list with the repository root (default: the current directory). Returns 0 when the sources are clean or the repository has no `daemons/shack_console/Cargo.toml`, 1 with one problem per line on stdout otherwise. Needs `cargo`. Tests: `MainTests` in `test_check_console_sources.py`.
+
+## run_linters.py: a moved hams_shared pin runs every step
+
+[@ANCHOR: run_linters:pin_moved]
+`pin_moved(repo, base)` answers whether the commits of `repo` since `merge-base(base, HEAD)` changed its `hams_shared` submodule pointer. Under `--changed` that counts like a change under `tools/`: every step that is not `scoped` runs, because a new pin changes every checker at once and the lone path `hams_shared` matched almost no step. Returns False for a repository without that submodule or when git cannot answer (an unreadable base already stops the run). Raises nothing. Only committed pointers count, not a checkout fast-forwarded in the work tree. Test: `test_only_a_committed_pin_change_counts_as_a_tooling_change`.
