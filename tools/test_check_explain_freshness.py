@@ -138,6 +138,11 @@ class ExplainFreshnessTest(unittest.TestCase):
         self.commit("behaviour")
         self.assertEqual(cef.main([self.root]), 1)
 
+    # Tests [@ANCHOR: check_explain_freshness:check_docs]
+    def test_the_full_name_wins_over_the_bare_name(self):
+        self.assertEqual(cef._keys("mod:guard"), ("mod:guard", "guard"))
+        self.assertEqual(cef._keys("bare_name"), ("bare_name",))
+
     # Tests [@ANCHOR: check_explain_freshness:hash_cache]
     def test_hash_cache_is_reused_between_runs_and_still_sees_changes(self):
         real, parses = cef.ccf.anchor_hashes_from_text, []
