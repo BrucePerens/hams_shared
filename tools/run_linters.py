@@ -709,11 +709,22 @@ def dependents_closure(changed_modules, module_dirs):
 RELAY_STEP_TOOLS = ("relay_structural.py", "rust_impact.py", "lint_cache.py", "lint_exec.py")
 
 
+# [@ANCHOR: run_linters:pin_moved]
+def pin_moved(repo, base):
+    """True when `repo`'s committed hams_shared submodule pointer differs from the one at `merge-base(base, HEAD)`. Commits only: a submodule
+    checkout that was merely fast-forwarded in the work tree does not count."""
+    mb = _git_lines(repo, "merge-base", base, "HEAD")
+    entry = _git_lines(repo, "ls-tree", "HEAD", "hams_shared")
+    if not mb or not entry or not entry[0].startswith("160000 "):
+        return False
+    return _git_lines(repo, "ls-tree", mb[0], "hams_shared") != entry
+
+
 def _collect_changed(base, repo_root, sibling_dir, tools_dir):
     """(set of changed absolute real paths in all three repos, whether the checker tooling
-    itself changed)."""
+    itself changed: a file under tools/, or the hams_shared pin, which changes every checker at once)."""
     repos = [repo_root, sibling_dir, os.path.dirname(os.path.realpath(tools_dir))]
-    changed = set()
+    changed, pinned = set(), False
     for repo in repos:
         if repo and os.path.isdir(repo):
             found = changed_files(repo, base)
@@ -727,8 +738,9 @@ def _collect_changed(base, repo_root, sibling_dir, tools_dir):
                 )
                 sys.exit(2)
             changed |= found
+            pinned = pinned or pin_moved(repo, base)
     tools_real = os.path.realpath(tools_dir) + os.sep
-    return changed, any(path.startswith(tools_real) for path in changed)
+    return changed, pinned or any(path.startswith(tools_real) for path in changed)
 
 
 def _module_dirs(repo_root, community_dir):
