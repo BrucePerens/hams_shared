@@ -25,8 +25,10 @@ import subprocess
 import sys
 
 import check_target
+import lint_cache
+import lint_exec
 import rust_impact
-from check_cargo_clippy import _resolve_repo_roots, narrow_to_changed
+from check_cargo_clippy import _in_work_checkouts, _resolve_repo_roots, narrow_to_changed
 
 TEST_CRATES = (
     "daemons/hams_auth_gateway",
@@ -79,6 +81,39 @@ def test_command(crate_dir):
     return ["cargo", "test"] + (["--workspace"] if "[package]" not in text else []) + extra
 
 
+# [@ANCHOR: tools:check_cargo_test_run]
+def run_tests(crate_dirs, roots, environ=None):
+    """`cargo test` in each of the (repo root, crate directory) pairs; True when any failed.
+
+    The tests build in a managed Cargo directory of their own, from copies of every checkout in `roots` at fixed paths
+    (lint_cache.work_checkout), as siblings. A test binary bakes its checkout's path in (`env!("CARGO_MANIFEST_DIR")`), and cargo
+    does not see a change of checkout: building in the real worktree, in a directory shared by every worktree, ran the binaries
+    another pull request's worktree had built, from its sources and reading its files (main_check 2026-12-28: cargo test failed in
+    11 crates on paths of a removed worktree). A `CARGO_TARGET_DIR` of the caller's own is used as before, in the checkout."""
+    environ = os.environ if environ is None else environ
+    managed = environ.get("HAMS_LINT_CARGO_MANAGED")
+    if managed and environ.get("CARGO_TARGET_DIR") and os.path.abspath(environ["CARGO_TARGET_DIR"]) == os.path.abspath(managed):
+        del environ["CARGO_TARGET_DIR"]  # the shared lint directory: named_cargo_session would yield it untouched
+    slot = lint_cache.lint_slot(environ)
+    name = "cargo-test" + (f"-slot{slot}" if slot > 1 else "")  # per slot also in RAM: a test run holds its directory for minutes
+    failed = False
+    with lint_cache.named_cargo_session(name, environ, log=print) as target:
+        environ["CARGO_TARGET_DIR"] = target
+        work_roots = {}
+        for root in roots:
+            work = lint_cache.work_checkout(root, lint_exec.repo_name(root) or os.path.basename(root), target, environ, log=print)
+            if work:
+                work_roots[root] = work
+        moved, display = _in_work_checkouts(crate_dirs, work_roots)
+        for repo_root, crate_dir in moved:
+            res = subprocess.run(test_command(crate_dir), capture_output=True, text=True, cwd=crate_dir, env=dict(environ))
+            if res.returncode != 0:
+                failed = True
+                print(f"❌ cargo test failed in {os.path.relpath(display(crate_dir), os.path.dirname(display(repo_root)))}:")
+                print(display("\n".join((res.stdout + res.stderr).splitlines()[-60:])))
+    return failed
+
+
 def main():
     positional, changed = rust_impact.split_argv(sys.argv[1:])
     if not positional:
@@ -92,15 +127,10 @@ def main():
         if os.path.isfile(os.path.join(repo_root, rel, "Cargo.toml"))
     ]
     check_target.require_scanned(len(crate_dirs), target, "check_cargo_test", "TEST_CRATES crates")
+    # Every checkout, not only the selected crates' ones: a test may read a file of the sibling repository.
+    roots = list(dict.fromkeys(root for root, _crate in crate_dirs))
     crate_dirs = narrow_to_changed(crate_dirs, changed, "test")
-    failed = False
-    for repo_root, crate_dir in crate_dirs:
-        res = subprocess.run(test_command(crate_dir), capture_output=True, text=True, cwd=crate_dir)
-        if res.returncode != 0:
-            failed = True
-            print(f"❌ cargo test failed in {os.path.relpath(crate_dir, os.path.dirname(repo_root))}:")
-            print("\n".join((res.stdout + res.stderr).splitlines()[-60:]))
-    sys.exit(1 if failed else 0)
+    sys.exit(1 if crate_dirs and run_tests(crate_dirs, roots) else 0)
 
 
 if __name__ == "__main__":

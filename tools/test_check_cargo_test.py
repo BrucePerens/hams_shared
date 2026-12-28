@@ -3,6 +3,7 @@
 """Unit tests for check_cargo_test.py: the command line per manifest kind, and that every TEST_CRATES entry is a relative path."""
 
 import os
+import shutil
 import tempfile
 import unittest
 
@@ -33,6 +34,33 @@ class CommandTests(unittest.TestCase):
             )
         self.assertIn("daemons/radioctl/models/tx_protocol", chk.TEST_CRATES)
         self.assertIn("daemons/shack_console", chk.TEST_CRATES)
+
+    # Tests [@ANCHOR: tools:check_cargo_test_run]
+    def test_two_checkouts_sharing_the_cargo_cache_each_test_their_own_sources(self):
+        """The binary bakes in its manifest directory: built in place in one shared directory, the second checkout ran the first one's."""
+        with tempfile.TemporaryDirectory() as tmp:
+            def checkout(name, expected):
+                root = os.path.join(tmp, name, "hams_open")
+                os.makedirs(os.path.join(root, "daemons", "a", "src"))
+                files = {
+                    "daemons/a/Cargo.toml": '[package]\nname = "a"\nversion = "0.1.0"\nedition = "2021"\n\n[workspace]\n',
+                    "daemons/a/expected.txt": expected,
+                    "daemons/a/src/lib.rs": '#[test]\nfn reads_its_own_file() {\n    let p = concat!(env!("CARGO_MANIFEST_DIR"), "/expected.txt");\n'
+                                            '    assert_eq!(std::fs::read_to_string(p).unwrap(), "' + expected + '");\n}\n',
+                }
+                for rel, text in files.items():
+                    with open(os.path.join(root, rel), "w", encoding="utf-8") as f:
+                        f.write(text)
+                return root
+
+            newer_first = [checkout("two", "two"), checkout("one", "one")]
+            shared = os.path.join(tmp, "cache", "hams-lint-cargo", "shared")
+            for root in (newer_first[1], newer_first[0]):
+                environ = dict(os.environ, XDG_CACHE_HOME=os.path.join(tmp, "cache"), CARGO_TARGET_DIR=shared, HAMS_LINT_CARGO_MANAGED=shared, HAMS_LINT_FREE_FLOOR_GB="0")
+                environ.pop("HAMS_LINT_NO_CACHE", None)
+                self.assertFalse(chk.run_tests([(root, os.path.join(root, "daemons", "a"))], [root], environ))
+                self.assertNotEqual(environ["CARGO_TARGET_DIR"], shared)
+                shutil.rmtree(root)  # a merge's worktree is removed after its lint
 
     def test_list_entries_are_relative_and_unique(self):
         self.assertEqual(len(set(chk.TEST_CRATES)), len(chk.TEST_CRATES))

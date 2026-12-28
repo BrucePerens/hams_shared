@@ -419,8 +419,25 @@ Cargo directory (an explicit `CARGO_TARGET_DIR`), `HAMS_LINT_NO_CACHE=1`, or the
 The copy is made by `sync_tree`, so the files cargo compiles and the tests read are the checkout's, byte for byte, and a
 build from it is fresh exactly when a build in the checkout would be. Call it while holding the target's lock
 (`named_cargo_session`, `cargo_session`). The copy is removed with its target directory (`drop_unused_dirs`, `clear cargo`).
-Users: `relay_structural.py`, `check_cargo_clippy.py`. Output that names the copy must be mapped back to the checkout by the
+Users: `relay_structural.py`, `check_cargo_clippy.py`, `check_cargo_test.py`. Output that names the copy must be mapped back to the checkout by the
 caller. See `SyncTreeTest` in `test_lint_cache.py`.
+
+### `[@ANCHOR: tools:check_cargo_test_run]` `check_cargo_test.run_tests(crate_dirs, roots, environ=None)`
+
+Purpose: runs `cargo test` for the `check_cargo_test` step so that each lint tests its own sources. A test binary holds the path
+of the checkout it was built in (`env!("CARGO_MANIFEST_DIR")`) and cargo calls it fresh in another checkout whose files are
+older: with one target directory shared by every worktree, the step ran another pull request's binaries (main_check,
+2026-12-28). The tests build in a managed directory of their own (`named_cargo_session`, `cargo-test[-slotK]`), from
+`work_checkout` copies of the checkouts, so no in-place build ever lands there.
+
+| Argument | Type | Meaning |
+|---|---|---|
+| `crate_dirs` | list of (repo root, crate directory) | The crates to test. |
+| `roots` | list of paths | Every checkout to copy, so a test can read its sibling repository. |
+| `environ` | mapping or `None` | The environment; `CARGO_TARGET_DIR` in it is replaced, unless it is the caller's own (not the managed one), which is used as before, in the checkout. |
+
+Returns (bool) True when any crate's tests failed; the failures are printed with the checkout's paths. Raises
+`lint_cache.LockTimeout` when the directory stays locked. See `test_check_cargo_test.py`.
 
 ### `[@ANCHOR: lint_cache:legacy_cargo_dirs]` `legacy_cargo_dirs(environ=None)`
 
