@@ -1408,6 +1408,34 @@ class SlotFilesAndKillTests(unittest.TestCase):
         self.assertEqual(len(scripts), 1)
         self.assertIn("""ALTER DATABASE "hams_test" SET timezone TO 'UTC';""", scripts[0])
 
+    # Tests [@ANCHOR: test:rebuild_db]
+    def test_rebuild_db_makes_the_test_database_work_with_a_production_like_role(self):
+        scripts = []
+
+        def fake_run(cmd, *args, **kw):
+            if "-At" in cmd:
+                return MagicMock(returncode=0, stdout="postgres\n", stderr="")
+            if cmd[0] == "psql":
+                scripts.append(kw["input"].decode())
+            return MagicMock(returncode=0, stdout=b"", stderr=b"")
+
+        with patch.dict(os.environ, {"HAMS_ISOLATED_NS": "1"}), \
+             patch.object(_test_runner.subprocess, "run", side_effect=fake_run), \
+             patch.object(_test_runner.infrastructure, "get_pg_bin", return_value="psql"), \
+             patch.object(_test_runner, "PRODUCTION_HOST_MARKER_FILES", ()), \
+             patch.object(_test_runner, "remove_stale_filestore"), \
+             contextlib.redirect_stdout(io.StringIO()):
+            _test_runner.rebuild_db("hams_test")
+        script = scripts[0]
+        role = _test_runner.TEST_DB_ROLE
+        self.assertIn(f"CREATE ROLE {role} NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE", script)
+        self.assertIn(f'CREATE DATABASE "hams_test" OWNER {role};', script)
+        for extension in _test_runner.infrastructure.ODOO_DATABASE_EXTENSIONS:
+            self.assertIn(f"CREATE EXTENSION IF NOT EXISTS {extension};", script)
+        # Last: the superuser session's own statements come before any login is switched to the restricted role.
+        self.assertTrue(script.rstrip().endswith("\\gexec"))
+        self.assertIn(f"SET role = %L', name, current_database(), '{role}')", script)
+
     def test_rebuild_db_stops_when_the_database_cannot_be_rebuilt(self):
         def fake_run(cmd, *args, **kw):
             if "-At" in cmd:
