@@ -2887,6 +2887,10 @@ def main():
     skipped = []
     if options.only or options.skip:
         steps = _filter_by_name(steps, options.only, options.skip)
+    # A misspelled --only selected no step, ran nothing and exited 0, which reads as a pass. --list stays a plain query.
+    if options.only and not steps and not (options.list_steps or options.list_json):
+        print(f"[!] --only {options.only}: no step has that name, so nothing would run. `--list` prints the step names.", file=sys.stderr)
+        sys.exit(2)
     if changed_set is not None:
         steps, skipped = lint_exec.select_for_changed(steps, changed_set, run_all)
         if not options.list_steps:
