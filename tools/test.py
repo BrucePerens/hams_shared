@@ -2387,6 +2387,12 @@ BEGIN
     CREATE ROLE {TEST_DB_ROLE} NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
 EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL;
 END $$;
+DO $$
+BEGIN
+    -- Provisioning makes the parking page's role as the postgres superuser; the Odoo role cannot, and hams_com grants to it.
+    CREATE ROLE {infrastructure.PARKING_DB_ROLE} NOLOGIN;
+EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL;
+END $$;
 SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = :'dbname';
 DROP DATABASE IF EXISTS "{db_name}" WITH (FORCE);
 CREATE DATABASE "{db_name}" OWNER {TEST_DB_ROLE};
