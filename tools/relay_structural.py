@@ -18,6 +18,7 @@ quietly smaller. The build goes to `lint_cache.named_cargo_session("relay-struct
 It is built and run from a copy of the checkout at a fixed path (`lint_cache.work_checkout`): cargo hashes absolute paths into its fingerprints, so the relay was recompiled for every worktree.
 """
 
+import contextlib
 import fcntl
 import hashlib
 import os
@@ -26,6 +27,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 import lint_cache
 import lint_exec
@@ -36,6 +38,11 @@ RELAY_REL = os.path.join("daemons", "hams_local_relay")
 FEATURES = "radioctl,shared_receiver"
 BIN = "hams_local_relay"
 SESSION_NAME = "relay-structural"
+# At most this many runs on the machine build the relay at once; the others wait, and the wait does not count against the step's time limit. With no
+# limit, five merge checks each compiled the relay with CARGO_BUILD_JOBS=2 at once and every one passed 3600 s (2026-12-28).
+BUILD_SLOTS = 2
+BUILD_JOBS = 8  # the CARGO_BUILD_JOBS a run holding a slot builds with at least (never more than a quarter of the processors)
+_sleep = time.sleep  # the wait of build_slot; tests replace this name
 # The group. Each entry names the tests it exists for.
 STRUCTURAL_FILTERS = (
     "exposure_tests::",  # what the relay exposes on the network and to which caller
@@ -183,6 +190,45 @@ def _builds_main(repo_root):
     return head.returncode == 0 and dirty.returncode == 0 and not dirty.stdout.strip() and len(shas) == 2 and shas[0] == shas[1]
 
 
+# [@ANCHOR: relay_structural:build_slot]
+# Verified by [@ANCHOR: test_a_third_relay_build_waits_for_a_slot_and_the_wait_is_reported]
+@contextlib.contextmanager
+def build_slot(environ):
+    """Hold one of BUILD_SLOTS machine-wide relay build slots (a flock in `<cache>/hams-relay-structural-slots/`) for the block. Waits as long as it takes
+    (each holder is bounded by its own step limit, and its death drops the lock), reporting the wait in HAMS_LINT_LOCK_WAIT_FILE so that hang_guard does not
+    count it. Yields `environ` with CARGO_BUILD_JOBS raised to BUILD_JOBS (at most a quarter of the processors). Full entry: tools/README.md."""
+    directory = os.path.join(lint_cache.cache_root(environ), "hams-relay-structural-slots")
+    os.makedirs(directory, exist_ok=True)
+    handles = [open(os.path.join(directory, "%d.lock" % number), "a+") for number in range(BUILD_SLOTS)]
+    wait_file = environ.get("HAMS_LINT_LOCK_WAIT_FILE")
+    try:
+        held = _try_slots(handles)
+        if not held:
+            lint_cache._note_lock_wait(wait_file, time.time())
+            while not held:
+                _sleep(2.0)
+                held = _try_slots(handles)
+            lint_cache._note_lock_wait(wait_file, None, time.time())
+        jobs = environ.get("CARGO_BUILD_JOBS")
+        if jobs and jobs.isdigit():
+            jobs = str(max(int(jobs), min(BUILD_JOBS, (os.cpu_count() or 1) // 4)))
+            environ = dict(environ, CARGO_BUILD_JOBS=jobs)
+        yield environ
+    finally:
+        for handle in handles:
+            handle.close()
+
+
+def _try_slots(handles):
+    for handle in handles:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return True
+        except OSError:
+            continue
+    return False
+
+
 def _overlay_group(repo_root):
     """Run the group in a `warm_build` overlay over the warm layers of main, parallel with other runs (no shared lock). The exit code, or None to use the
     single shared directory as before (overlay off or not available, an explicit CARGO_TARGET_DIR, `HAMS_LINT_NO_CACHE=1`, or the mount failed)."""
@@ -198,10 +244,11 @@ def _overlay_group(repo_root):
     if not warm_build.available(base, environ):
         return None
     key = "relay" + hashlib.sha256(("%s|%s|%s" % (lint_exec.repo_name(repo_root), lint_cache.toolchain_id(environ), FEATURES)).encode()).hexdigest()[:12]
-    promote = _builds_main(repo_root)
-    if not promote and not warm_build.current_stack(base, key):
-        _bootstrap_base(base, key, repo_root, environ)
-    return _overlay_run(base, key, repo_root, environ, promote)
+    with build_slot(environ) as environ:
+        promote = _builds_main(repo_root)
+        if not promote and not warm_build.current_stack(base, key):
+            _bootstrap_base(base, key, repo_root, environ)
+        return _overlay_run(base, key, repo_root, environ, promote)
 
 
 def _overlay_run(base, key, repo_root, environ, promote):

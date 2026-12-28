@@ -393,7 +393,7 @@ is compiled in full.
 |---|---|---|
 | `source` | path | The tree to copy (resolved with `realpath`). |
 | `destination` | path | Created when missing; files, links and directories that `source` does not have are removed. |
-| `skip` | set of names | Directory names left out: `.git`, `target`, `node_modules`, `__pycache__`, `.pytest_cache`, `.mypy_cache`, `.venv`, `venv`, `.claude`. |
+| `skip` | set of names | Directory names left out (and a `.git` FILE, as a linked worktree has, so no build script in the copy watches the real repository): `.git`, `target`, `node_modules`, `__pycache__`, `.pytest_cache`, `.mypy_cache`, `.venv`, `venv`, `.claude`. |
 | `submodules` | set of paths | Paths relative to `source` of directories that hold their own `.git` and still belong to the tree (the submodules). Any other directory with a `.git` is another checkout and is left out. |
 
 Symlinks are copied as links; a relative link that leaves `source` is written absolute so it still resolves. Special files are
@@ -4725,6 +4725,10 @@ module must be fixed in the list. Pure. Tests: `PureTests`, `MainTests`.
 ### `[@ANCHOR: relay_structural:passed_count]` `passed_count(text)`
 
 Purpose: the number of tests that passed, so the step can print a count and the recorded-pass cache can refuse an empty run. Argument: `text`, the combined stdout of the `cargo test` run(s). Returns the sum of the `N passed` figures of every `test result:` line in it, as an int, and 0 when there is no such line (a build failure, a filtered-out run, empty output). Errors: none are raised; text it cannot parse simply adds nothing. Special concerns: pure, no I/O; it matches the pattern `test result: <status>. N passed` anywhere in the text, so any `test result:` line counts whatever its status word. Tests: `PureTests`.
+
+### `[@ANCHOR: relay_structural:build_slot]` `build_slot(environ)`
+
+Purpose: keep merge checks of several relay pull requests from compiling the relay all at once, which took each of them past the step's 3600 s limit. A context manager that holds one of `BUILD_SLOTS` (2) machine-wide flocks, `<cache>/hams-relay-structural-slots/N.lock`, around the overlay build (bootstrap included). Argument `environ`, the run's environment; it yields that environment with `CARGO_BUILD_JOBS`, when the caller set it, raised to `BUILD_JOBS` (8, at most a quarter of the processors, never lowered). When no slot is free it waits without limit and reports the wait in `HAMS_LINT_LOCK_WAIT_FILE`, which `hang_guard` does not count against the step. Every holder is bounded by its own step limit, and a killed process drops its lock. Errors: `OSError` when the cache directory cannot be made. It checks nothing less: every run still lists and runs the same tests. Test: `BuildSlotTests`.
 
 ### `[@ANCHOR: relay_structural:input_key]` `input_key(repo_root, environ=None)`
 

@@ -504,6 +504,15 @@ class SyncTreeTest(unittest.TestCase):
         self.assertTrue(os.path.isfile(os.path.join(self.dst, "sub", "file.rs")))
 
     # Tests [@ANCHOR: lint_cache:sync_tree]
+    def test_the_git_file_of_a_linked_worktree_is_left_out_and_removed_from_an_old_copy(self):
+        """With it in the copy the relay's build.rs watched the real repository's refs and recompiled the crate on every cargo call."""
+        self.put(".git", "gitdir: /somewhere/worktrees/x")
+        self.put("main.rs")
+        self.put(".git", "gitdir: stale", root=self.dst)
+        lint_cache.sync_tree(self.src, self.dst)
+        self.assertEqual(sorted(os.listdir(self.dst)), ["main.rs"])
+
+    # Tests [@ANCHOR: lint_cache:sync_tree]
     def test_a_relative_link_that_leaves_the_tree_still_resolves_and_one_inside_stays_relative(self):
         outside = self.put("elsewhere/shared/f.txt", "o", root=self._tmp.name)
         self.put("inside/f.txt")
