@@ -1513,6 +1513,21 @@ class NoTestsRanTests(unittest.TestCase):
             self.assertEqual(_test_runner.exit_status_for_run(0, extractor, results_before=1), 1)
             self.assertEqual(_test_runner.exit_status_for_run(0, extractor, results_before=0), 0)
 
+    def test_named_tests_that_match_nothing_are_a_failure(self):
+        verdict = "2026-11-08 07:54:03,979 1 WARNING db odoo.tests.result: 0 failed, 0 error(s) of 0 tests when loading database 'db'"
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"HOME": tmp}):
+            os.environ.pop("HAMS_REAL_LOG_DIRECTORY", None)
+            extractor = _test_runner.FailureExtractor(tmp, disable_atexit=True)
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                extractor.process_line(verdict + "\n")
+                untagged = _test_runner.exit_status_for_run(0, extractor)
+                tagged = _test_runner.exit_status_for_run(0, extractor, require_tests=True)
+                extractor.finish_and_write()
+        self.assertEqual((untagged, tagged), (0, 1))
+        self.assertIn("--test-tags matched no test", out.getvalue())
+        self.assertNotIn("the suite passed", out.getvalue())
+
     def test_a_non_zero_status_is_passed_through(self):
         self.assertEqual(_test_runner.exit_status_for_run(137, MagicMock()), 137)
 

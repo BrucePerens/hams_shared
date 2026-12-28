@@ -513,6 +513,7 @@ class FailureExtractor:
     signal_line = None
     # Set by run_cmd to the exit status it returns for the Odoo process (None until a process ran).
     child_exit_status = None
+    no_tests_matched = False
 
 
     # [@ANCHOR: test:FailureExtractor_init]
@@ -962,6 +963,8 @@ class FailureExtractor:
                     f"📄 {num_failures} captured ERROR-level log block(s) for context -- "
                     f"saved to: {path_note}"
                 )
+        elif self.no_tests_matched:
+            print(NO_TESTS_MATCHED_LINE)
         elif odoo_ran:
             print(
                 f"🎉 TEST RUN COMPLETE: Odoo reports 0 failed, 0 error(s) of "
@@ -1628,18 +1631,27 @@ def run_cmd(cmd, extractor=None, cwd=None, env=None):
     return exit_status
 
 
+NO_TESTS_MATCHED_LINE = "🛑 --test-tags matched no test (0 tests ran): check the module, class and method names. This run is a failure."
+
+
 # [@ANCHOR: test:exit_status_for_run]
-def exit_status_for_run(returncode, extractor, results_before=0):
+def exit_status_for_run(returncode, extractor, results_before=0, require_tests=False):
     """The exit status of one Odoo test process: `returncode` if it is not 0, else 1 when Odoo printed no
     `odoo.tests.result:` line (no test ran to a verdict), else 0. Full entry: tools/README.md.
 
     A child that dies before the tests (port 8075 in use, a failed database login) exits non-zero and is
     reported as that; a child that exits 0 without a verdict is a failure too, never a pass.
     `results_before`: how many verdict lines the extractor held before this process (individual mode runs
-    one process per module and the extractor keeps them all)."""
+    one process per module and the extractor keeps them all). `require_tests`: the run named its tests
+    (--test-tags), so a verdict counting 0 tests is a failure."""
     if returncode != 0:
         return returncode
-    if len(getattr(extractor, "odoo_result_lines", ())) > results_before:
+    results = list(getattr(extractor, "odoo_result_lines", ()))[results_before:]
+    if results and require_tests and not sum(r["total"] for r in results):
+        print(NO_TESTS_MATCHED_LINE)
+        extractor.no_tests_matched = True
+        return 1
+    if results:
         return 0
     print("🛑 Odoo exited 0 but printed no odoo.tests.result line: no test ran, so this run is a failure.")
     return 1
@@ -5267,7 +5279,7 @@ def main():
             "0",
         ]
 
-        rc_odoo = exit_status_for_run(run_cmd(cmd, extractor), extractor)
+        rc_odoo = exit_status_for_run(run_cmd(cmd, extractor), extractor, require_tests=bool(args.test_tags))
 
         def rerun_alone(test_ids):
             # One rerun of just these tests on a fresh database with the same modules installed (ADR 0118).
