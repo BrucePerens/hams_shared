@@ -6559,9 +6559,25 @@ class FamilyAccountUnitTests(_SafePatchTestCase):
                 # The traversal group (not hams_com) is what lets the account reach /opt/hams, and the
                 # account is taken out of hams_com so it cannot read the ADIF queue or other hams_com data.
                 # The SFU also joins hams_band_keys, the group of its hand-placed secrets (odoo is not in it).
-                self.assertEqual(account["member_of"], ["hams_traverse"] + (["hams_band_keys"] if unit == "hams.simulated.band.service" else []))
+                # hamsd (the RPC guard socket's group) is pinned by the next test.
+                self.assertEqual([g for g in account["member_of"] if g != "hamsd"],
+                                 ["hams_traverse"] + (["hams_band_keys"] if unit == "hams.simulated.band.service" else []))
                 self.assertEqual(account["not_member_of"], ["hams_com"])
                 self.assertEqual(account["environments"], ["prod", "test"])
+
+    def test_the_accounts_that_call_odoo_may_open_the_rpc_guard_socket(self):
+        accounts = infra.MANIFEST["system_accounts"]
+        members = {a["user"] for a in accounts if infra.ODOO_RPC_SOCKET_GROUP in a.get("member_of", [])}
+        # Callers with no ODOO_USER= line: the monitor reads its login from an environment file; the others file
+        # exception reports, as do the units holding the reporter's group.
+        expected = {"hamsd_pager_monitor", "hamsd_exception_report", "hamsd_ticket_triage", "hamsd_credential_touch"}
+        for unit, rules in infra.FAMILY_ACCOUNT_UNITS.items():
+            if "ODOO_USER=" in str(infra.systemd_unit_directive_values(infra.MANIFEST, unit, "Environment")):
+                expected.add(rules["user"])
+        self.assertEqual(members, expected)
+        # The group is created by an earlier entry, or the usermod for the first member fails.
+        order = [a["user"] for a in accounts]
+        self.assertLess(order.index(infra.ODOO_RPC_SOCKET_GROUP), min(order.index(user) for user in members))
 
     def test_the_writable_paths_are_only_directories_the_account_owns(self):
         for unit, rules in infra.FAMILY_ACCOUNT_UNITS.items():
