@@ -1630,12 +1630,13 @@ Purpose: stops a run that cannot use its slot, with every reason printed. Calls 
 that runs Odoo (no broker check yet), and again once the modules under test are known (with `broker_users_sharing_the_host`). Prints
 `test slot K of N cannot run this:`, one line per reason and `NEXT: ...`, then exits 1; returns nothing otherwise. Slot 1 never exits here.
 
-### `[@ANCHOR: test:exit_status_for_run]` `exit_status_for_run(returncode, extractor, results_before=0)`
+### `[@ANCHOR: test:exit_status_for_run]` `exit_status_for_run(returncode, extractor, results_before=0, require_tests=False)`
 
 Purpose: the exit status of one Odoo test process, so that a run in which no test ran is never a pass. Returns `returncode` when it is not 0 (Odoo
 died before the tests: "Address already in use" on port 8075, a database login failure; or a signal, already mapped by `signal_exit_verdict`);
 else 0 if the extractor holds more `odoo.tests.result:` lines than `results_before`; else prints `Odoo exited 0 but printed no odoo.tests.result
-line` and returns 1. `results_before` is the number of verdict lines held before this process (individual mode runs one process per module).
+line` and returns 1. With `require_tests` (a `--test-tags` run), verdict lines that together count 0 tests also return 1: a misspelled
+class or method matches nothing and Odoo exits 0. `results_before` is the number of verdict lines held before this process (individual mode runs one process per module).
 `run_cmd` records its status in `FailureExtractor.child_exit_status`; `finish_and_write()` then prints `TEST RUN FAILED: no tests ran` when no
 verdict exists (it used to print "No test failures or system crashes detected") and `Odoo exited with status N` for any non-zero status.
 
