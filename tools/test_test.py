@@ -2969,6 +2969,48 @@ class RunnerCommandLineTests(unittest.TestCase):
         self.assertIn("is not a safe database name", text)
 
     # Tests [@ANCHOR: test:role_sql_for_test_user]
+    # Tests [@ANCHOR: test:test_broker_credentials]
+    # Tests [@ANCHOR: test:redis_acl_arguments]
+    def test_the_run_names_its_own_redis_and_rabbitmq_users_with_random_passwords(self):
+        first, second = _test_runner.test_broker_credentials(), _test_runner.test_broker_credentials()
+        self.assertEqual((first["REDIS_USERNAME"], first["RMQ_USER"]), ("hams_redis", "hams_rabbitmq"))
+        self.assertNotEqual(first["REDIS_PASSWORD"], second["REDIS_PASSWORD"])
+        self.assertNotEqual(first["RMQ_PASS"], second["RMQ_PASS"])
+        self.assertIn(first["REDIS_PASSWORD"], first["REDIS_URL"])
+        arguments = _test_runner.redis_acl_arguments("hams_redis", "pw")
+        self.assertEqual(arguments[:3], ["--user", "default", "off"])
+        self.assertIn(">pw", arguments)
+
+    # Tests [@ANCHOR: test:provision_test_rabbitmq_user]
+    def test_the_private_broker_ends_with_the_named_user_and_no_guest(self):
+        calls = []
+
+        def fake_run(cmd, *args, **kw):
+            calls.append(cmd[1:])
+            return MagicMock(returncode=0, stdout="hams_rabbitmq\t[]\n", stderr="")
+
+        with patch.object(_test_runner.subprocess, "run", side_effect=fake_run):
+            _test_runner.provision_test_rabbitmq_user("hams_rabbitmq", "pw")
+        self.assertIn(["add_user", "hams_rabbitmq", "pw"], calls)
+        self.assertIn(["delete_user", "guest"], calls)
+
+    # Tests [@ANCHOR: test:rebuild_db]
+    def test_rebuild_db_logs_in_to_redis_as_the_named_user(self):
+        calls = []
+
+        def fake_run(cmd, *args, **kw):
+            calls.append(cmd)
+            return MagicMock(returncode=0, stdout="postgres\n", stderr="")
+
+        with patch.dict(os.environ, {"HAMS_ISOLATED_NS": "1", "REDIS_USERNAME": "hams_redis", "REDIS_PASSWORD": "pw", "REDIS_DB": "0"}), \
+             patch.object(_test_runner.subprocess, "run", side_effect=fake_run), \
+             patch.object(_test_runner.infrastructure, "get_pg_bin", return_value="psql"), \
+             patch.object(_test_runner, "PRODUCTION_HOST_MARKER_FILES", ()), \
+             patch.object(_test_runner, "remove_stale_filestore"), \
+             contextlib.redirect_stdout(io.StringIO()):
+            _test_runner.rebuild_db("hams_test")
+        self.assertIn(["redis-cli", "--user", "hams_redis", "-n", "0", "flushdb"], calls)
+
     def test_the_role_script_quotes_the_user_and_refuses_an_odd_name(self):
         sql = _test_runner.role_sql_for_test_user("Bruce-1")
         self.assertIn("rolname = 'Bruce-1'", sql)

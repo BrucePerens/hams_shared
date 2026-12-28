@@ -75,6 +75,7 @@ import pwd
 import importlib.metadata
 import queue
 import re
+import secrets
 import shutil
 # `resource` (used only inside preexec_odoo()'s post-fork preexec_fn, plus
 # the --internal-ns-init in-namespace init path below) is imported here at
@@ -2273,6 +2274,50 @@ def core_daemons_to_start(isolated):
     return list(_HOST_CORE_DAEMONS)
 
 
+# [@ANCHOR: test:test_broker_credentials]
+def test_broker_credentials():
+    """The environment naming the run's private Redis and RabbitMQ users, in the variables production's redis.env and rabbitmq.env
+    use, with fresh random passwords. Production turns Redis's `default` user off and has no RabbitMQ `guest`. Full entry: tools/README.md."""
+    redis_password = secrets.token_hex(24)
+    return {
+        "REDIS_USERNAME": "hams_redis",
+        "REDIS_PASSWORD": redis_password,
+        "REDIS_URL": f"redis://hams_redis:{redis_password}@localhost:6379/0",
+        "RMQ_USER": "hams_rabbitmq",
+        "RMQ_PASS": secrets.token_hex(24),
+    }
+
+
+# [@ANCHOR: test:redis_acl_arguments]
+def redis_acl_arguments(username, password):
+    """redis-server arguments that turn the `default` user off and create `username`. Full entry: tools/README.md."""
+    return ["--user", "default", "off", "--user", username, "on", f">{password}", "~*", "&*", "+@all"]
+
+
+# [@ANCHOR: test:provision_test_rabbitmq_user]
+def provision_test_rabbitmq_user(username, password, preexec_fn=None):
+    """Makes `username` the only account of the run's private broker (no `guest`). Exits on failure. Full entry: tools/README.md."""
+    env = dict(os.environ, HOME="/var/lib/rabbitmq")
+
+    def ctl(*args, check=True):
+        result = subprocess.run(["rabbitmqctl", *args], env=env, preexec_fn=preexec_fn, capture_output=True, text=True, timeout=180, check=False)
+        if check and result.returncode != 0:
+            print(f"❌ ERROR: rabbitmqctl {args[0]} failed: {result.stderr.strip()[-500:]}")
+            sys.exit(1)
+        return result
+
+    ctl("await_startup")
+    # The private broker starts from a copy of the host's data directory, which may already hold either account.
+    ctl("delete_user", username, check=False)
+    ctl("add_user", username, password)
+    ctl("set_permissions", "-p", "/", username, ".*", ".*", ".*")
+    ctl("delete_user", "guest", check=False)
+    accounts = ctl("list_users", "--silent").stdout.split()
+    if "guest" in accounts:
+        print("❌ ERROR: the test broker still has the `guest` account.")
+        sys.exit(1)
+
+
 # [@ANCHOR: test:run_psql_script]
 def run_psql_script(psql_cmd, args, sql, what, env=None, preexec_fn=None):
     """Feed the SQL script `sql` to `psql_cmd` (plus `args`) on standard input and exit 1, printing psql's own output, when it fails.
@@ -2359,11 +2404,15 @@ def rebuild_db(db_name, redis_flush_db=None):
     # (runner_slots.SlotResources.scoped): it flushes the one database its slot uses. Everything else
     # flushes what it always flushed.
     redis_db = os.environ.get("REDIS_DB", "0") if redis_flush_db is None else str(redis_flush_db)
-    subprocess.run(["redis-cli", "-n", redis_db, "flushdb"], check=False, env=env)
+    redis_cli = ["redis-cli"]
+    if env.get("REDIS_USERNAME") and env.get("REDIS_PASSWORD"):
+        redis_cli += ["--user", env["REDIS_USERNAME"]]
+        env["REDISCLI_AUTH"] = env["REDIS_PASSWORD"]
+    subprocess.run([*redis_cli, "-n", redis_db, "flushdb"], check=False, env=env)
 
     # Get the working directory where data is saved
-    subprocess.run(["redis-cli", "CONFIG", "GET", "dir"], check=False, env=env)
-    subprocess.run(["redis-cli", "CONFIG", "GET", "dbfilename"], check=False, env=env)
+    subprocess.run([*redis_cli, "CONFIG", "GET", "dir"], check=False, env=env)
+    subprocess.run([*redis_cli, "CONFIG", "GET", "dbfilename"], check=False, env=env)
 
     # A run in slot mode marks the database it creates (runner_cleanup.database_marker), which is what lets
     # the end-of-run clean-up and the next run's sweep prove the database is this runner's and not kept.
@@ -2929,6 +2978,8 @@ def setup_namespace_and_run_tests(real_log_dir, sys_args):
         _logger.debug("Failed to set permissions on .gnupg: %s", e)
 
     os.environ["GNUPGHOME"] = f"{os.path.expanduser('~/tmp')}/.gnupg"
+    # Set before provisioning, so the namespace's env files carry these too. They replace whatever the caller's environment held.
+    os.environ.update(test_broker_credentials())
     env_vars = dict(os.environ)
     env_vars["REPO_ROOT"] = base_dir
     run_args = parse_runner_args(sys_args)
@@ -3109,6 +3160,7 @@ def setup_namespace_and_run_tests(real_log_dir, sys_args):
     if os.path.exists(conf_path):
         cmd.append(conf_path)
     cmd.extend(["--daemonize", "no", "--dir", redis_dir])
+    cmd.extend(redis_acl_arguments(os.environ["REDIS_USERNAME"], os.environ["REDIS_PASSWORD"]))
 
     def preexec_redis():
         os.initgroups("redis", redis_user.pw_gid)
@@ -3180,6 +3232,7 @@ def setup_namespace_and_run_tests(real_log_dir, sys_args):
         sys.exit(1)
 
     wait_for_port(5672, "RabbitMQ")
+    provision_test_rabbitmq_user(os.environ["RMQ_USER"], os.environ["RMQ_PASS"], preexec_fn=preexec_rmq)
 
     # 6. Execute Inner Odoo Test Suite
     os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
