@@ -365,25 +365,26 @@ class EqualityTests(unittest.TestCase):
 class PsqlRetryTests(unittest.TestCase):
     RUNNER = SimpleNamespace(infrastructure=SimpleNamespace(get_pg_bin=lambda name: "/usr/bin/psql"))
 
+    # Patch the module's `time` name, not `time.sleep`: other tests' leftover threads sleep too.
     def test_a_recovering_server_is_retried_and_a_real_error_is_not(self):
         answers = [
             SimpleNamespace(returncode=2, stdout=b"", stderr=b"FATAL:  the database system is in recovery mode"),
             SimpleNamespace(returncode=2, stdout=b"", stderr=b"psql: error: connection refused: Connection refused"),
             SimpleNamespace(returncode=0, stdout=b"42\n", stderr=b""),
         ]
-        with patch.object(b.subprocess, "run", side_effect=answers) as run, patch.object(b.time, "sleep") as sleep:
+        with patch.object(b.subprocess, "run", side_effect=answers) as run, patch.object(b, "time") as clock:
             self.assertEqual(b._psql(self.RUNNER, "SELECT 1"), "42\n")
         self.assertEqual(run.call_count, 3)
-        self.assertEqual(sleep.call_count, 2)
+        self.assertEqual(clock.sleep.call_count, 2)
         syntax = SimpleNamespace(returncode=3, stdout=b"", stderr=b"ERROR:  syntax error")
-        with patch.object(b.subprocess, "run", return_value=syntax) as run, patch.object(b.time, "sleep") as sleep:
+        with patch.object(b.subprocess, "run", return_value=syntax) as run, patch.object(b, "time") as clock:
             with self.assertRaises(b.subprocess.CalledProcessError):
                 b._psql(self.RUNNER, "SELEC")
-        self.assertEqual((run.call_count, sleep.call_count), (1, 0))
+        self.assertEqual((run.call_count, clock.sleep.call_count), (1, 0))
 
     def test_a_server_that_never_comes_back_gives_up(self):
         down = SimpleNamespace(returncode=2, stdout=b"", stderr=b"the database system is starting up")
-        with patch.object(b.subprocess, "run", return_value=down) as run, patch.object(b.time, "sleep"):
+        with patch.object(b.subprocess, "run", return_value=down) as run, patch.object(b, "time"):
             with self.assertRaises(b.subprocess.CalledProcessError):
                 b._psql(self.RUNNER, "SELECT 1")
         self.assertEqual(run.call_count, b.PSQL_RETRIES)

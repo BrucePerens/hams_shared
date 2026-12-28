@@ -143,8 +143,8 @@ def main(argv):
     repo = os.path.basename(url).removesuffix(".git")
     if remote_ref == "refs/heads/main":
         base = remote_sha if remote_sha != ZERO else "origin/main"
-        changed = git(["diff", "--name-only", base, local_sha])
-        files = changed.stdout.split() if changed.returncode == 0 else []
+        changed = git(["diff", "--name-only", "--no-renames", base, local_sha])  # a rename must show the deleted code path too
+        files = changed.stdout.splitlines() if changed.returncode == 0 else []
         problem = main_push_problem(files, has_anchor=lambda path: "@ANCHOR" in git(["show", "%s:%s" % (local_sha, path)]).stdout)
         if problem:
             print("pre-push: refusing: " + problem, file=sys.stderr)
