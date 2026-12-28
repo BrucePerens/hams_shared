@@ -33,6 +33,7 @@ ALLOWED_WITHOUT_SHIELD_OR_LOGIN = {
     ("parking", "inquiry"): "parked-domain form: stateless HMAC token bound to the host, honeypot, per-address and global rate limit",
     ("ses_webhook", "receive_sns_webhook"): "SNS webhook, verify_sns_signature",
     ("content_security_policy", "csp_report"): "browser CSP report, rate limited (_rate_limited)",
+    ("ham_onboarding", "report"): "sendBeacon from a broken sign-in page: code words only, 1 KB cap, rate limited per address",
     ("ham_club_management", "paypal_dues_webhook"): "PayPal webhook, verify_paypal_webhook_signature",
     ("ham_club_management", "stripe_dues_webhook"): "Stripe webhook, verify_stripe_webhook_signature",
     ("ham_communications_consent", "comm_consent_stripe_webhook"): "Stripe webhook, verify_stripe_webhook_signature",
