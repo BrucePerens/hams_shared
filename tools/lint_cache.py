@@ -763,7 +763,7 @@ def _under(path, directory):
 def sync_tree(source, destination, skip=WORK_SKIP, submodules=()):
     """Make `destination` hold exactly the files of `source`, rewriting only files whose bytes differ. An unchanged file keeps its
     modification time: cargo's fingerprint of a path package is its files' mtimes, so a copy made afresh every run is rebuilt in full.
-    Directories named in `skip` are left out, and so is a directory that holds another checkout (its own `.git`) unless its path
+    Directories named in `skip` are left out (a `.git` FILE too, as in a linked worktree), and so is a directory that holds another checkout (its own `.git`) unless its path
     relative to `source` is in `submodules`. A symlink is copied as a link; a relative link that leaves `source` is made absolute so it
     still resolves. Special files are skipped and a file that vanishes while the tree is read is left out. Full entry: tools/README.md."""
     source = os.path.realpath(source)
@@ -784,6 +784,8 @@ def sync_tree(source, destination, skip=WORK_SKIP, submodules=()):
             else:
                 kept.append(name)
         dirs[:] = kept
+        if ".git" in skip and ".git" in names:  # a linked worktree's `.git` is a FILE: copied, build scripts would watch the real repository through it
+            names.remove(".git")
         if os.path.lexists(target_dir) and (os.path.islink(target_dir) or not os.path.isdir(target_dir)):
             os.remove(target_dir)  # it was a file or a link and is a directory now
         os.makedirs(target_dir, exist_ok=True)

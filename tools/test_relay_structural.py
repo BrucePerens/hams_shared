@@ -18,6 +18,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, HERE)
@@ -228,6 +229,31 @@ class OverlayTests(unittest.TestCase):
         done = self.run_step()
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertFalse([n for n in os.listdir(self.base) if n.startswith("warm-")] if os.path.isdir(self.base) else [])
+
+
+class BuildSlotTests(unittest.TestCase):
+    # Tests [@ANCHOR: relay_structural:build_slot]
+    # [@ANCHOR: test_a_third_relay_build_waits_for_a_slot_and_the_wait_is_reported]
+    def test_a_third_relay_build_waits_for_a_slot_and_the_wait_is_reported(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            wait_file = os.path.join(tmp, "wait")
+            env = {"XDG_CACHE_HOME": tmp, "HAMS_LINT_LOCK_WAIT_FILE": wait_file, "CARGO_BUILD_JOBS": "2"}
+            first, second = rs.build_slot(env), rs.build_slot(env)
+            jobs = first.__enter__()["CARGO_BUILD_JOBS"]
+            second.__enter__()
+            self.addCleanup(second.__exit__, None, None, None)
+            self.assertEqual(jobs, str(max(2, min(rs.BUILD_JOBS, (os.cpu_count() or 1) // 4))))
+            self.assertFalse(os.path.exists(wait_file))  # a free slot is no wait
+            waits = []
+
+            def release_one(_seconds):
+                waits.append(open(wait_file).read())
+                first.__exit__(None, None, None)
+
+            with mock.patch.object(rs, "_sleep", release_one), rs.build_slot(env):
+                self.assertEqual(len(waits), 1)
+                self.assertEqual(len(waits[0].split()), 1)  # the wait was open while it waited
+                self.assertEqual(len(open(wait_file).read().split()), 2)  # and closed once it had a slot
 
 
 class PureTests(unittest.TestCase):
