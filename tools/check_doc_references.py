@@ -170,6 +170,10 @@ class Knowledge:
         starts = [doc_dir] if strict else ancestors(doc_dir, self.roots)
         for base in starts + list(self.roots) + [os.path.join(root, "hams_shared") for root in self.roots]:
             candidate = os.path.normpath(os.path.join(base, token))
+            if candidate not in self.present and token.startswith(".."):
+                # A path that leaves the document's repository may pass through a link: in a worktree's job directory the
+                # repository beside it is a symlink to the main checkout, and `present` holds that checkout's real paths.
+                candidate = os.path.realpath(candidate)
             if candidate in self.present:
                 found.append(candidate)
         head, _, rest = token.partition("/")
