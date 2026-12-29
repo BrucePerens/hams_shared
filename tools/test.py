@@ -3734,6 +3734,10 @@ def check_offline_isolation_invocation_shape(offline_isolation, isolated_ns_env,
 # put a network round trip and an authentication dependency on the front of
 # every invocation, including offline ones:
 #
+#   (Since 2026-12-29 signal 1 no longer holds a run back by itself: the relay build now runs one niced cargo job, a job is
+#   present most of the day, and the gate refused runs for 900 s on a mostly idle box. The measured saturation below decides;
+#   a running job is named in its reason.)
+#
 #   1. A live `Runner.Worker` process. The runner's `Runner.Listener` runs
 #      permanently and means nothing; a `Runner.Worker` exists only while a job
 #      is actually executing, which makes it an exact signal rather than a
@@ -3894,7 +3898,9 @@ def evaluate_cpu_saturation_gate(
 
     Returns ``(busy, reason)``; `reason` is empty when not busy.
 
-    runner_workers: the list `find_runner_worker_processes` returns; any entry makes the box busy (a self-hosted CI job).
+    runner_workers: the list `find_runner_worker_processes` returns. A self-hosted CI job does not make the box busy by itself (its
+    builds are niced and run one cargo job; a job was present all day on 2026-12-28 and five merge checks failed here after 900 s
+    with 70% of the processors idle): it is only named in the reason when the measured signals say the processors are saturated.
     cpu_busy_percent: CPU busy share over a short window, 0 to 100, or None when it could not be measured.
     psi_some_avg10: `read_cpu_pressure`, or None. busy_limit, psi_limit: the percentages at or above which each signal
     counts as saturated.
@@ -3904,13 +3910,6 @@ def evaluate_cpu_saturation_gate(
     load_average_1min, cpu_count, load_ratio: the legacy rule (`evaluate_ci_load_gate`: load average above cpu_count x
     load_ratio), applied only when `load_ratio` is not None, which the caller passes when the operator set
     HAMS_CI_LOAD_GATE_RATIO explicitly."""
-    if runner_workers:
-        pids = ", ".join(str(p["pid"]) for p in sorted(runner_workers, key=lambda p: p["pid"]))
-        return (
-            True,
-            "a self-hosted continuous-integration job is running (%s process%s: pid %s)"
-            % (CI_LOAD_GATE_RUNNER_COMM, "" if len(runner_workers) == 1 else "es", pids),
-        )
     if load_ratio is not None:
         busy, reason = evaluate_ci_load_gate([], load_average_1min, cpu_count, load_ratio)
         if busy:
@@ -3921,7 +3920,12 @@ def evaluate_cpu_saturation_gate(
     if psi_some_avg10 is not None:
         signals.append((psi_some_avg10 >= psi_limit, "tasks waited for a processor %.0f%% of the last 10 s (limit %.0f%%)" % (psi_some_avg10, psi_limit)))
     if signals and all(saturated for saturated, _ in signals):
-        return (True, "the processors are saturated: " + " and ".join(text for _, text in signals))
+        reason = "the processors are saturated: " + " and ".join(text for _, text in signals)
+        if runner_workers:
+            pids = ", ".join(str(p["pid"]) for p in sorted(runner_workers, key=lambda p: p["pid"]))
+            reason += "; a self-hosted continuous-integration job is running (%s process%s: pid %s)" % (
+                CI_LOAD_GATE_RUNNER_COMM, "" if len(runner_workers) == 1 else "es", pids)
+        return (True, reason)
     return (False, "")
 
 
