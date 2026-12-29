@@ -553,7 +553,7 @@ class StaleCommandFormTests(unittest.TestCase):
         with patch.dict(os.environ, {"HAMS_CI_LOAD_GATE_RATIO": "3"}, clear=False), \
              patch.object(sys, "argv", ["test.py", "-u", "x"]), \
              patch.object(_test_runner, "find_runner_worker_processes", return_value=[]), \
-             patch.object(_test_runner, "read_cpu_pressure", return_value=0.0), \
+             patch.object(_test_runner.host_pressure, "hold", return_value=""), \
              patch.object(_test_runner.os, "getloadavg", return_value=(99.0, 99.0, 99.0)), \
              patch.object(_test_runner.os, "cpu_count", return_value=32), \
              contextlib.redirect_stdout(io.StringIO()):

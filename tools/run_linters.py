@@ -489,8 +489,8 @@ def _parse_args(argv):
         options.remote = "auto"
     if options.cache is None:
         options.cache = options.changed is not None
-    free_sized = options.jobs is None
-    options.jobs = max(1, host_pressure.free_jobs() if free_sized else options.jobs)
+    options.free_sized = options.jobs is None
+    options.jobs = max(1, host_pressure.free_jobs() if options.free_sized else options.jobs)
     return options
 
 
@@ -3063,7 +3063,7 @@ def main():
     # Extra workers join while the machine is mostly idle (lint_lock's burst rule): one run used about two cores on average.
     # Test steps go through the result cache keyed by the files they really read (lint_trace_cache.py); --no-cache bypasses it.
     trace_cache = lint_trace_cache.open_cache(repo_root, tools_dir, fingerprints.versions() if fingerprints else lint_exec.tool_versions())
-    if free_sized:
+    if options.free_sized:
         options.jobs = host_pressure.free_jobs()
     results = lint_exec.execute(steps, options.jobs, cache=cache, fingerprints=fingerprints, durations=batch_durations or lint_lock.known_durations(),
                                 extra=lint_exec.elastic_jobs(options.jobs), trace_cache=trace_cache)

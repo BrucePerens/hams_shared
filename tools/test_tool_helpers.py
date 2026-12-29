@@ -5,7 +5,6 @@ Unit tests for small pure helpers of agent_procs.py, test.py and run_linters.py 
 classification for the memory cap, the runner's module selection, lock and slot helpers, and the lint
 dependency closure and step filters. No network, no git, no real processes.
 
-Tests [@ANCHOR: test:_env_percent]
 Tests [@ANCHOR: test:_no_slot_message]
 Tests [@ANCHOR: run_linters:stamp_text]
 Tests [@ANCHOR: run_linters:pytest_argv_prefix]
@@ -83,18 +82,6 @@ class TestRunnerHelperTests(unittest.TestCase):
         self.assertTrue(runner.is_ignored("/a/b/node_modules/x", [r"zzz", r"node_modules"]))
         self.assertFalse(runner.is_ignored("/a/b", [r"zzz"]))
         self.assertFalse(runner.is_ignored("/a/b", []))
-
-    # Tests [@ANCHOR: test:_env_percent]
-    def test_env_percent_default_valid_and_malformed(self):
-        with mock.patch.dict(os.environ, {}, clear=False):
-            os.environ.pop("X_PCT", None)
-            self.assertEqual(runner._env_percent("X_PCT", 80.0), 80.0)
-            os.environ["X_PCT"] = "55.5"
-            self.assertEqual(runner._env_percent("X_PCT", 80.0), 55.5)
-            for bad in ("abc", "nan", "inf"):
-                os.environ["X_PCT"] = bad
-                with mock.patch("builtins.print"):
-                    self.assertEqual(runner._env_percent("X_PCT", 80.0), 80.0)
 
     # Tests [@ANCHOR: test:_no_slot_message]
     def test_no_slot_message_wording(self):
