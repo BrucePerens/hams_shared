@@ -1158,10 +1158,17 @@ def invocation_root(script_path):
     root, daemon directory and test directory derived from it then pointed into the real
     hams_shared checkout instead of the worktree, so a Rust change in the worktree lay under no
     step's root and `--changed` selected zero steps. The worktree itself is the
-    root in that case, exactly as when the script is started through the `tools` link."""
+    root in that case, exactly as when the script is started through the `tools` link.
+
+    The same holds when `hams_shared` is an ordinary directory of the repository (hams_open with hams_shared folded in): it has no
+    `.git` of its own and its parent does, and the parent is the root. A hams_shared checkout of its own (a clone, a submodule, a
+    worktree) has a `.git` entry and stays the root."""
     given = os.path.dirname(os.path.dirname(os.path.abspath(script_path)))
-    if os.path.basename(given) == "hams_shared" and os.path.islink(given):
-        return os.path.dirname(given)
+    if os.path.basename(given) != "hams_shared":
+        return given
+    parent = os.path.dirname(given)
+    if os.path.islink(given) or (not os.path.lexists(os.path.join(given, ".git")) and os.path.lexists(os.path.join(parent, ".git"))):
+        return parent
     return given
 
 
