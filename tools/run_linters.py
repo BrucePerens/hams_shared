@@ -671,7 +671,9 @@ def changed_files(repo, base):
     # A moved submodule pointer is a change even where `submodule.<name>.ignore=all` is set (hams_open clones set it); only untracked files inside
     # a submodule are left out.
     diff = _git_lines(repo, "diff", "--ignore-submodules=untracked", "--name-only", "-z", "--no-renames", mb[0])
-    untracked = _git_lines(repo, "ls-files", "--others", "--exclude-standard", "-z")
+    # --full-name: names from the top level, as `git diff` gives them, also when `repo` is a directory inside a checkout
+    # (hams_shared as a plain directory of hams_open); without it they were relative to `repo` and joined to the wrong root.
+    untracked = _git_lines(repo, "ls-files", "--others", "--exclude-standard", "--full-name", "-z")
     if diff is None or untracked is None:
         # A failed `git diff` is not "nothing changed": that skipped every step that depends on a changed file and still wrote a pass stamp.
         return None

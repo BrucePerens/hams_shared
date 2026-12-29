@@ -608,6 +608,23 @@ class ChangedFilesNegativeControlTests(unittest.TestCase):
             handle.write("x = 3\n")
         self.assertEqual({os.path.basename(p) for p in run_linters.changed_files(repo, "HEAD~1")}, {"café.py", "new ü.py"})
 
+    def test_a_directory_inside_a_checkout_lists_its_changes_under_the_right_root(self):
+        # hams_shared as a plain directory of hams_open: _collect_changed asks for the changes of hams_open/hams_shared
+        repo = self._repo()
+        shared = os.path.join(repo, "hams_shared")
+        os.makedirs(os.path.join(shared, "tools"))
+        with open(os.path.join(shared, "tools", "old.py"), "w") as handle:
+            handle.write("x = 1\n")
+        subprocess.run(["git", "-C", repo, "add", "-A"], check=True, capture_output=True)
+        subprocess.run(["git", "-C", repo, "commit", "-qm", "two"], check=True, capture_output=True)
+        for name in ("old.py", "new.py"):
+            with open(os.path.join(shared, "tools", name), "w") as handle:
+                handle.write("x = 2\n")
+        real = os.path.realpath(shared)
+        expected = {os.path.join(real, "tools", "old.py"), os.path.join(real, "tools", "new.py")}
+        self.assertEqual(run_linters.changed_files(shared, "HEAD"), expected)
+        self.assertEqual(run_linters.changed_files(repo, "HEAD"), expected)
+
     def test_a_failed_git_diff_is_not_an_empty_change_set(self):
         from unittest import mock
         repo = self._repo()
