@@ -13,7 +13,9 @@ Conservative: anything it cannot decide checks every crate (a manifest that does
 changed path list too long to pass, no list at all). Every skipped crate is printed by the step, so a skip is never silent.
 """
 
+import glob
 import os
+import re
 
 try:
     import tomllib
@@ -43,7 +45,7 @@ def split_argv(argv):
 # [@ANCHOR: rust_impact:path_dependencies]
 def path_dependencies(crate_dir):
     """The directories `crate_dir`'s Cargo.toml names with `path = ...` (dependencies, dev-dependencies, build-dependencies, their `[target.*]` forms,
-    `[workspace.dependencies]` and `[patch.*]`), as resolved absolute paths. None when the manifest cannot be read or parsed (the caller then checks the
+    `[workspace.dependencies]` and `[patch.*]`), and the members its `[workspace]` lists, as resolved absolute paths. None when the manifest cannot be read or parsed (the caller then checks the
     crate). Reads one file. Full entry: tools/README.md."""
     if tomllib is None:
         return None
@@ -59,6 +61,11 @@ def path_dependencies(crate_dir):
     for patched in manifest.get("patch", {}).values():
         tables.append(patched)
     found = []
+    # A virtual workspace (radioctl, hams_modem_vara) has no dependencies of its own: its members' decide.
+    for pattern in manifest.get("workspace", {}).get("members", []):
+        for member in glob.glob(os.path.join(crate_dir, pattern)):
+            if os.path.isfile(os.path.join(member, "Cargo.toml")):
+                found.append(os.path.realpath(member))
     for table in tables:
         if not isinstance(table, dict):
             continue
@@ -73,13 +80,56 @@ def _is_global_trigger(path):
     return name.startswith("rust-toolchain") or ".cargo" in path.split(os.sep)
 
 
+_OUTSIDE_LITERAL = re.compile(r'"/?(\.\.(?:/[^"\n]*)?)"')
+_INCLUDE = re.compile(r"include(?:_str|_bytes)?!|#\[path\b")
+
+
+# [@ANCHOR: rust_impact:outside_references]
+def outside_references(crate_dir):
+    """Paths outside `crate_dir` that its Rust sources name with a relative string: `include_str!`/`#[path]` (resolved from the source file) and any
+    other `"../..."` literal (resolved from the nearest manifest directory, as with CARGO_MANIFEST_DIR). A bare `".."`/`"../.."` counts only beside
+    CARGO_MANIFEST_DIR. A separate workspace nested in the crate (a fuzz crate) is not read. Textual and generous. Full entry: tools/README.md."""
+    # Imported here: run_linters imports this module on lint machines and in fixtures that carry only the files it needs at start.
+    from tree_files import tree_walk
+
+    top = os.path.realpath(crate_dir)
+    found = set()
+    for root, _dirs, names in tree_walk(top, ".rs", ("target", "node_modules"), skip_hidden=True, untracked=True):
+        manifest_dir = root
+        while manifest_dir != top and not os.path.isfile(os.path.join(manifest_dir, "Cargo.toml")):
+            manifest_dir = os.path.dirname(manifest_dir)
+        if manifest_dir != top:
+            try:
+                with open(os.path.join(manifest_dir, "Cargo.toml"), encoding="utf-8") as handle:
+                    if "[workspace]" in handle.read():
+                        continue
+            except OSError:
+                pass  # unreadable manifest: read the sources anyway
+        for name in names:
+            if not name.endswith(".rs"):
+                continue
+            with open(os.path.join(root, name), encoding="utf-8", errors="replace") as handle:
+                lines = handle.read().split("\n")
+            for number, line in enumerate(lines):
+                for literal in _OUTSIDE_LITERAL.findall(line):
+                    near = " ".join(lines[max(0, number - 3):number + 1])
+                    if not literal.strip("./") and "CARGO_MANIFEST_DIR" not in near:
+                        continue
+                    base = root if _INCLUDE.search(" ".join(lines[max(0, number - 1):number + 1])) else manifest_dir
+                    path = os.path.realpath(os.path.join(base, literal))
+                    if not _under(path, top):
+                        found.add(path)
+    return found
+
+
 # [@ANCHOR: rust_impact:select_crates]
-def select_crates(crate_dirs, changed):
+def select_crates(crate_dirs, changed, references=False):
     """(selected, skipped): `crate_dirs` is a list of crate directories, `changed` the resolved changed paths or None. Returns two lists of the same
     directories; `skipped` is a list of (crate_dir, reason). A crate is selected when a changed path lies under it or under any directory it depends
     on by path (followed through those directories' own manifests), when its manifest cannot be read, or when a changed `.rs` file, `rust-toolchain*`
     or `.cargo/` file lies outside every crate (a file `include!`d from elsewhere, a pin of the toolchain): then every crate is selected. `changed`
-    None selects every crate. A path-dependency directory that is not itself a listed crate still counts. Reads manifests only. Full entry: tools/README.md."""
+    None selects every crate. With `references` a crate is also selected when a changed path lies under something its sources (or a path
+    dependency's) name outside the crate (outside_references). A path-dependency directory that is not itself a listed crate still counts. Reads manifests only. Full entry: tools/README.md."""
     crates = [os.path.realpath(path) for path in crate_dirs]
     if changed is None:
         return list(crate_dirs), []
@@ -88,7 +138,7 @@ def select_crates(crate_dirs, changed):
     trigger = next((path for path in outside if path.endswith(".rs") or _is_global_trigger(path)), None)
     if trigger is not None:
         return list(crate_dirs), []
-    deps_memo = {}
+    deps_memo, refs_memo = {}, {}
 
     def dependencies(directory):
         """The path dependencies of `directory` (read once); None when its manifest cannot be read."""
@@ -108,6 +158,12 @@ def select_crates(crate_dirs, changed):
                 if dep not in reach:
                     reach.add(dep)
                     queue.append(dep)
+        if references:
+            for directory in list(reach):
+                if os.path.isdir(directory):
+                    if directory not in refs_memo:
+                        refs_memo[directory] = outside_references(directory)
+                    reach |= refs_memo[directory]
         return reach
 
     selected, skipped = [], []
