@@ -1683,6 +1683,20 @@ one outlived its run and a crashed or killed run left them for good. Now:
   verdict; they are never removed), the `postgres` roles `odoo` and the invoking user (created if missing, shared by every run), and the
   lock and queue files. Its mounts, processes, Redis, RabbitMQ, filestore and `/var/lib/odoo/tmp` contents go with the namespace.
 
+### `[@ANCHOR: test:test_broker_credentials]` `test_broker_credentials()`
+
+Purpose: the isolated run's private Redis and RabbitMQ have the named users production has (`hams_redis`, `hams_rabbitmq`) and no
+`default` or `guest`. Returns `REDIS_USERNAME`, `REDIS_PASSWORD`, `REDIS_URL`, `RMQ_USER` and `RMQ_PASS` with fresh random passwords; the
+namespace set-up puts them in the environment before provisioning. Shared host services are not touched.
+
+### `[@ANCHOR: test:redis_acl_arguments]` `redis_acl_arguments(username, password)`
+
+Purpose: the `--user` arguments for the private redis-server: `default` off, `username` with every key, channel and command.
+
+### `[@ANCHOR: test:provision_test_rabbitmq_user]` `provision_test_rabbitmq_user(username, password, preexec_fn=None)`
+
+Purpose: after the private broker starts, adds `username` with full rights on `/`, deletes `guest`, and exits 1 if either fails.
+
 ### `[@ANCHOR: scratch_janitor:process_texts]` `process_texts(proc_root="/proc")`
 
 Purpose: one text per live process (working directory + command line + environment), the "is this path in use" evidence for `sweep_stale_scratch`.
