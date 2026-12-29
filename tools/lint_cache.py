@@ -92,7 +92,13 @@ def disk_cargo_base(environ=None):
 # [@ANCHOR: lint_cache:cargo_base]
 def cargo_base(environ=None):
     """`/dev/shm/hams-lint-cargo` when `ram_dirs.lint_cargo_base` allows RAM (a big machine with room, no explicit
-    XDG_CACHE_HOME), else `disk_cargo_base`. A refusal prints a warning (once per process)."""
+    XDG_CACHE_HOME), else `disk_cargo_base`. A refusal prints a warning (once per process).
+
+    A full run (FULL_RUN_ENV) always uses the disk: in RAM the per-merge runs evicted its directories between runs, so every
+    full run built cold and clippy was stopped at its time limit (2026-12-28). The disk tree has its own budget and free floor."""
+    environ = os.environ if environ is None else environ
+    if environ.get(FULL_RUN_ENV) == "1":
+        return disk_cargo_base(environ)
     return (ram_dirs.lint_cargo_base(environ) if ram_dirs else None) or disk_cargo_base(environ)
 
 
@@ -181,8 +187,11 @@ def toolchain_id(environ=None):
 
 # [@ANCHOR: lint_cache:lint_slot]
 def lint_slot(environ=None):
-    """The lint run slot (lint_lock.RunLock) this process runs in, 1 when it holds none."""
+    """The lint run slot (lint_lock.RunLock) this process runs in, 1 when it holds none. Always 1 in a full run (FULL_RUN_ENV):
+    it keeps one warm set of directories whichever slot it happens to get."""
     environ = os.environ if environ is None else environ
+    if environ.get(FULL_RUN_ENV) == "1":
+        return 1
     try:
         return max(1, int(environ.get("HAMS_LINT_SLOT") or 1))
     except ValueError:
