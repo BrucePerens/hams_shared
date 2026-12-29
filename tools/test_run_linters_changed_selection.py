@@ -799,6 +799,29 @@ class MainWorktreeTests(unittest.TestCase):
         self.assertIn("worktrees", common)
         self.assertEqual(os.path.realpath(lint_exec.main_worktree_of(inside)), os.path.realpath(os.path.join(parent, "shared")))
         self.assertEqual(lint_exec._main_submodule_gitdir("/x/plain/.git"), "/x/plain/.git")
+        self.assertEqual(os.path.realpath(lint_exec.main_checkout_path(inside)), os.path.realpath(os.path.join(parent, "shared")))
+
+    def test_the_main_checkout_path_of_a_plain_shared_directory_is_the_main_checkouts_directory(self):
+        """Tests [@ANCHOR: lint_exec:main_checkout_path]: hams_shared as a plain directory of hams_open. A hams_open worktree's
+        hams_shared has no node_modules; the main hams_open checkout's hams_shared has, and ESLint is found there."""
+        import lint_exec
+
+        directory = tempfile.mkdtemp(prefix="mainwt-")
+        self.addCleanup(shutil.rmtree, directory, True)
+        main = os.path.join(directory, "hams_open")
+        _write(os.path.join(main, "hams_shared", "eslint.config.js"), "export default [];\n")
+        _git(main, "init", "-q", "-b", "main")
+        _git(main, "add", "-A")
+        _git(main, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "x")
+        eslint = os.path.join(main, "hams_shared", "node_modules", ".bin", "eslint")
+        _write(eslint, "#!/bin/sh\n")
+        linked = os.path.join(directory, "linked")
+        _git(main, "worktree", "add", "-q", "-b", "side", linked)
+        shared = os.path.join(linked, "hams_shared")
+        self.assertEqual(os.path.realpath(lint_exec.main_checkout_path(shared)), os.path.realpath(os.path.join(main, "hams_shared")))
+        self.assertEqual(os.path.realpath(lint_exec.main_checkout_path(linked)), os.path.realpath(main))
+        self.assertIsNone(lint_exec.main_checkout_path(directory))
+        self.assertEqual(run_linters.find_eslint_toolchain(shared)["eslint_bin"], eslint)
 
 
 if __name__ == "__main__":

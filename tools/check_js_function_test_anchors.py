@@ -186,7 +186,7 @@ def _node_environment():
     here = os.path.dirname(os.path.abspath(__file__))
     if os.path.isdir(os.path.join(here, "..", "node_modules", "acorn")):
         return env
-    main_checkout = lint_exec.main_worktree_of(here)
+    main_checkout = lint_exec.main_checkout_path(os.path.dirname(os.path.realpath(here)))
     modules = os.path.join(main_checkout, "node_modules") if main_checkout else ""
     if os.path.isdir(modules):
         env["NODE_PATH"] = modules + (os.pathsep + env["NODE_PATH"] if env.get("NODE_PATH") else "")
