@@ -13,6 +13,7 @@ find_requirements_files() has no subprocess involvement at all and is
 tested directly against real temp-directory fixtures.
 """
 
+import datetime
 import os
 import shutil
 import subprocess
@@ -459,6 +460,16 @@ class ResolveRepoRootsTests(unittest.TestCase):
         repo = self._make_repo("hams_open", module_names=["zero_sudo"])
         os.makedirs(os.path.join(self.workspace, "hams_com", "not_a_module"))
         self.assertEqual(chk._resolve_repo_roots(repo), [repo])
+
+
+class IgnoreArgsTests(unittest.TestCase):
+    """[@ANCHOR: test_check_pip_audit:ignore_args] A dated exception applies through its last day and no longer."""
+
+    def test_applies_through_the_last_day(self):
+        self.assertEqual(chk.ignore_args(datetime.date(2027, 1, 31)), ["--ignore-vuln", "CVE-2026-137940"])
+
+    def test_expires_the_day_after(self):
+        self.assertEqual(chk.ignore_args(datetime.date(2027, 2, 1)), [])
 
 
 if __name__ == "__main__":
