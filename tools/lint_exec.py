@@ -178,6 +178,7 @@ class Result:
     skipped: str = None
     saturated: str = ""  # why the machine was saturated when a FAILED step ended ("" when it was not, or the step passed)
     timed_out: bool = False  # stopped by its wall-clock limit (hang_guard): a failure that is never rerun; the output names the hang report
+    peak_gb: float = 0.0
 
 
 def step_to_dict(step):
@@ -540,7 +541,7 @@ def run_step(step, locks, recent=(), deadline=None, wrap=None):
                    f"Hang report: {report or '(not written)'}\n")
         return Result(step.name, hang_guard.TIMED_OUT_CODE, output, elapsed, timed_out=True)
     why = saturation()[1] if res.returncode != 0 else ""
-    return Result(step.name, res.returncode, output, elapsed, saturated=why)
+    return Result(step.name, res.returncode, output, elapsed, saturated=why, peak_gb=getattr(res, "peak_gb", 0.0))
 
 
 def walk_inputs(root, suffixes):
@@ -657,6 +658,8 @@ class Cache:
             if result.skipped or result.cached:
                 return
             self.data["seconds"][result.name] = round(result.seconds, 2)
+            if result.peak_gb:
+                self.data.setdefault("peak_gb", {})[result.name] = round(result.peak_gb, 2)
             if result.returncode == 0 or result.timed_out:  # a quick failure says nothing about how long the step usually takes
                 hang_guard.remember(self.data.setdefault("recent", {}), result.name, result.seconds)
             if result.returncode == 0 and key:
@@ -862,8 +865,7 @@ def elastic_jobs(jobs, environ=None, cpus=None):
 # [@ANCHOR: lint_exec:lint_exec__admission_class]
 class _Admission:
     """Admits one extra worker at a time: at least `spacing` seconds after the previous admission (a step that has just started has not
-    loaded the processors yet) and only while `headroom()` holds (lint_lock's burst test: processors under 60 % busy, CPU stall under 10 %,
-    24 GiB free, the same numbers that open a burst slot)."""
+    loaded the processors yet) and only while `headroom()` holds (lint_lock's burst test, the one that opens a burst slot)."""
 
     def __init__(self, headroom, spacing, clock=time.monotonic):
         self.headroom = headroom
@@ -890,11 +892,10 @@ def machine_headroom(environ=None):
     except ImportError:
         return (lambda: False), 60.0
     environ = os.environ if environ is None else environ
-    busy_limit, psi_limit, min_mem, spacing = lint_lock.burst_limits(environ)
+    _min_mem, spacing = lint_lock.burst_limits(environ)
 
     def headroom():
-        ok, _why = lint_lock.burst_headroom(lint_lock.cpu_busy_percent(), lint_lock.cpu_stall(), lint_lock.mem_available_gb(),
-                                            busy_limit, psi_limit, min_mem)
+        ok, _why = lint_lock.burst_headroom(environ)
         return ok
     return headroom, spacing
 

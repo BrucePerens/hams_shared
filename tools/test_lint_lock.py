@@ -22,7 +22,7 @@ HOLDER_SCRIPT = textwrap.dedent(
     import os, sys, time
     sys.path.insert(0, {tools!r})
     import lint_lock
-    lock = lint_lock.RunLock({{"XDG_CACHE_HOME": {cache!r}, "HAMS_LINT_SLOTS": {slots!r}, "HAMS_LINT_BURST_SLOTS": "0"}})
+    lock = lint_lock.RunLock({{"XDG_CACHE_HOME": {cache!r}, "HAMS_LINT_SLOTS": {slots!r}, "HAMS_LINT_SCHEDULER": "off"}})
     assert lock.acquire({info!r}), "child could not take the lock"
     print("held", flush=True)
     time.sleep(120)
@@ -33,7 +33,7 @@ HOLDER_SCRIPT = textwrap.dedent(
 class Base(unittest.TestCase):
     def setUp(self):
         self.cache = tempfile.mkdtemp(prefix="lintlock-")
-        self.env = {"XDG_CACHE_HOME": self.cache, "HAMS_LINT_SLOTS": "1", "HAMS_LINT_BURST_SLOTS": "0"}  # one slot: the dev box's own lint_slots must not leak in
+        self.env = {"XDG_CACHE_HOME": self.cache, "HAMS_LINT_SLOTS": "1", "HAMS_LINT_SCHEDULER": "off"}  # one slot, no admission: the machine's own load must not decide a test
         self.children = []
         self.addCleanup(self._cleanup)
 
@@ -207,7 +207,7 @@ class LoadGateTests(unittest.TestCase):
 
 class RunnerIntegrationTests(Base):
     def test_lock_status_and_help_document_the_options(self):
-        env = dict(os.environ, XDG_CACHE_HOME=self.cache, HAMS_LINT_SLOTS="1", HAMS_LINT_BURST_SLOTS="0")
+        env = dict(os.environ, XDG_CACHE_HOME=self.cache, HAMS_LINT_SLOTS="1", HAMS_LINT_SCHEDULER="off")
         script = os.path.join(TOOLS, "run_linters.py")
         help_text = subprocess.run([sys.executable, script, "--help"], capture_output=True, text=True, env=env).stdout
         for flag in ("--lock-timeout", "--no-lock", "--lock-status", "--load-limit", "--load-timeout"):
@@ -318,21 +318,20 @@ class SlotTests(Base):
         # A real /opt/hams/etc/lint_slots or ~/.config/hams-lint/slots must not leak in: point the setting file at a path that does not exist.
         self.no_file = {"HAMS_LINT_SLOTS_FILE": os.path.join(self.cache, "no_such_slots_file")}
 
-    def test_slot_count_comes_from_the_environment_then_the_machine_entry_then_one(self):
+    def test_slot_count_comes_from_the_environment_then_the_machine_entry_then_no_fixed_number(self):
         table = os.path.join(self.cache, "machines.json")
         with open(table, "w", encoding="utf-8") as handle:
             json.dump({"machines": {"devbox": {"lint_slots": 4}, "other": {}}}, handle)
         self.assertEqual(lint_lock.slot_count(dict(self.no_file, HAMS_LINT_SLOTS="6"), table), 6)
         self.assertEqual(lint_lock.slot_count(self.no_file, table), 4)  # devbox is what an unknown host name resolves to
-        self.assertEqual(lint_lock.slot_count(dict(self.no_file, HAMS_LINT_MACHINE="other"), table), 1)
+        self.assertEqual(lint_lock.slot_count(dict(self.no_file, HAMS_LINT_MACHINE="other"), table), lint_lock.MAX_RUNS)
         for bad in ("0", "99", "x", "-1", "2.5"):
             self.assertEqual(lint_lock.slot_count(dict(self.no_file, HAMS_LINT_SLOTS=bad), table), 1, bad)
-        self.assertEqual(lint_lock.slot_count(self.no_file, os.path.join(self.cache, "missing.json")), 1)
+        self.assertEqual(lint_lock.slot_count(self.no_file, os.path.join(self.cache, "missing.json")), lint_lock.MAX_RUNS)
 
-    def test_the_committed_inventory_gives_the_dev_box_several_slots_and_the_small_machines_one(self):
-        self.assertGreaterEqual(lint_lock.slot_count(dict(self.no_file, HAMS_LINT_MACHINE="devbox")), 4)
-        for name in ("mac1-vm", "bruce17", "bruce-yoga"):
-            self.assertEqual(lint_lock.slot_count(dict(self.no_file, HAMS_LINT_MACHINE=name)), 1, name)
+    def test_the_committed_inventory_sets_no_fixed_number_of_runs(self):
+        for name in ("devbox", "mac1-vm", "bruce17", "bruce-yoga"):
+            self.assertEqual(lint_lock.slot_count(dict(self.no_file, HAMS_LINT_MACHINE=name)), lint_lock.MAX_RUNS, name)
 
     def test_slot_one_is_the_original_lock_file(self):
         self.assertEqual(lint_lock.slot_lock_path(1, self.env), lint_lock.lock_path(self.env))
@@ -389,112 +388,16 @@ class SlotTests(Base):
         self.assertEqual(lint_lock.slots_files(env), [path], "the override names the only file")
         self.assertEqual(lint_lock.slots_files({"HOME": "/h"})[-1], "/h/.config/hams-lint/slots")
         self.assertEqual(lint_lock.slots_files({})[0], "/opt/hams/etc/lint_slots")
-        self.assertEqual(lint_lock.slot_count(env), 1, "no file: the machine's inventory entry (mac1-vm: one slot)")
+        self.assertEqual(lint_lock.slot_count(env), lint_lock.MAX_RUNS, "no file and no inventory entry: no fixed number")
         with open(path, "w", encoding="utf-8") as handle:
             handle.write("3\n# comment\n")
         self.assertEqual(lint_lock.slot_count(env), 3)
         self.assertEqual(lint_lock.slot_count(dict(env, HAMS_LINT_SLOTS="5")), 5, "the environment wins over the file")
         with open(path, "w", encoding="utf-8") as handle:
             handle.write("lots\n")
-        self.assertEqual(lint_lock.slot_count(dict(env, HAMS_LINT_MACHINE="devbox")), 1, "a typo is one slot, not the inventory's 4")
+        self.assertEqual(lint_lock.slot_count(dict(env, HAMS_LINT_MACHINE="devbox")), 1, "a typo is one run")
 
-    def test_jobs_are_shared_out_so_all_slots_together_stay_at_three_quarters_of_the_cpus(self):
-        """Tests [@ANCHOR: lint_lock:jobs_per_slot]"""
-        self.assertEqual(lint_lock.jobs_per_slot(32, 1), 16)
-        self.assertEqual(lint_lock.jobs_per_slot(32, 4), 6)
-        self.assertEqual(lint_lock.jobs_per_slot(8, 4), 2, "never below 2 with several slots")
-        self.assertEqual(lint_lock.jobs_per_slot(1, 1), 1)
-
-    def test_cpu_stall_reads_psi_some_avg10_and_the_gate_prefers_it_to_the_load_average(self):
-        """Tests [@ANCHOR: lint_lock:cpu_stall] [@ANCHOR: lint_lock:cpu_busy_percent] [@ANCHOR: lint_lock:saturated]
-        [@ANCHOR: lint_lock:wait_for_stall] [@ANCHOR: lint_lock:gate]: the gate is test.py's: busy AND waiting, not the load average."""
-        psi = os.path.join(self.cache, "cpu")
-        with open(psi, "w", encoding="utf-8") as handle:
-            handle.write("some avg10=18.82 avg60=21.11 avg300=16.17 total=505641448\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n")
-        self.assertEqual(lint_lock.cpu_stall(psi), 18.82)
-        self.assertIsNone(lint_lock.cpu_stall(os.path.join(self.cache, "missing")))
-        with open(psi, "w", encoding="utf-8") as handle:
-            handle.write("some avg10=nan\n")
-        self.assertIsNone(lint_lock.cpu_stall(psi))
-        # /proc/stat counters: 100 busy-free ticks then 50 busy of 100 more.
-        stat = os.path.join(self.cache, "stat")
-        samples = iter(["cpu  100 0 100 800 0 0 0 0 0 0\n", "cpu  140 0 140 880 0 0 0 0 0 0\n"])
-
-        def sleeping(_seconds):
-            with open(stat, "w", encoding="utf-8") as handle:
-                handle.write(next(samples))
-
-        sleeping(0)  # the first sample
-        self.assertEqual(lint_lock.cpu_busy_percent(0, stat, sleep=sleeping), 50.0)
-        self.assertIsNone(lint_lock.cpu_busy_percent(0, os.path.join(self.cache, "none"), sleep=lambda s: None))
-        # saturated(): both signals must be high, one alone decides when the other is missing.
-        self.assertTrue(lint_lock.saturated(95.0, 30.0, 92.0, 25.0)[0])
-        self.assertFalse(lint_lock.saturated(95.0, 10.0, 92.0, 25.0)[0], "full but keeping up")
-        self.assertFalse(lint_lock.saturated(20.0, 80.0, 92.0, 25.0)[0], "many short processes on idle processors")
-        self.assertTrue(lint_lock.saturated(None, 80.0, 92.0, 25.0)[0])
-        self.assertFalse(lint_lock.saturated(None, None, 92.0, 25.0)[0])
-        self.assertEqual(lint_lock.saturation_limits({"HAMS_CI_LOAD_GATE_CPU_BUSY_PERCENT": "80", "HAMS_CI_LOAD_GATE_PSI_PERCENT": "x"}), (80.0, 25.0))
-        lines = []
-        # The load average is 86 on a box whose stall is 18 %: the gate starts the run at once.
-        self.assertTrue(lint_lock.gate({}, out=lines.append, stall=lambda: 18.0))
-        values = iter([(99.0, 80.0), (98.0, 70.0), (50.0, 30.0)])
-        current = []
-
-        def busy():
-            current[:] = [next(values)]
-            return current[0][0]
-
-        slept = []
-        self.assertTrue(lint_lock.wait_for_stall(100, environ={}, busy=busy, psi=lambda: current[0][1], sleep=slept.append, out=lines.append))
-        self.assertEqual(len(slept), 2)
-        clock = iter(range(0, 1000, 60))
-        self.assertFalse(lint_lock.wait_for_stall(100, environ={}, busy=lambda: 99.0, psi=lambda: 90.0, sleep=lambda s: None,
-                                                  now=lambda: next(clock), out=lines.append))
-        self.assertTrue(any("processors" in line for line in lines))
-        self.assertTrue(lint_lock.wait_for_stall(1, environ={}, busy=lambda: None, psi=lambda: None), "unmeasurable: nothing to gate on")
-        self.assertTrue(lint_lock.wait_for_stall(1, environ={"HAMS_SKIP_CI_LOAD_GATE": "1"}, busy=lambda: 99.0, psi=lambda: 99.0, out=lines.append))
-        # An explicit load limit keeps the load-average gate (`--load-limit` and the tests above rely on it).
-        calls = []
-        real = lint_lock.wait_for_load
-        lint_lock.wait_for_load = lambda *a, **k: calls.append(a) or True
-        self.addCleanup(setattr, lint_lock, "wait_for_load", real)
-        self.assertTrue(lint_lock.gate({"HAMS_LINT_LOAD_LIMIT": "10"}, out=lines.append, stall=lambda: 99.0))
-        self.assertTrue(lint_lock.gate({}, load_limit_override=5.0, out=lines.append, stall=lambda: 99.0))
-        self.assertTrue(lint_lock.gate({"HAMS_CI_LOAD_GATE_RATIO": "1"}, out=lines.append, stall=lambda: 99.0))
-        self.assertTrue(lint_lock.gate({}, out=lines.append, stall=lambda: None, measurable_busy=lambda: False), "nothing measurable: the load average")
-        self.assertEqual(len(calls), 4)
-
-    def test_load_alone_does_not_make_a_machine_with_free_slots_busy_but_does_with_one_slot(self):
-        busy, why = lint_lock.local_busy(self.env3, loadavg=lambda: 90.0, cpu_count=16)
-        self.assertFalse(busy, why)  # the run waits at the load gate here; a smaller machine would be slower
-        busy, why = lint_lock.local_busy(self.env, loadavg=lambda: 90.0, cpu_count=16)
-        self.assertTrue(busy)
-        self.assertIn("load", why)
-
-    def test_a_run_in_a_later_slot_gets_its_own_tmpdir_and_environment(self):
-        first = lint_lock.RunLock(self.env3)
-        second = lint_lock.RunLock(self.env3)
-        self.assertTrue(first.acquire("/wt\tcmd", timeout=5, out=lambda _l: None))
-        self.assertTrue(second.acquire("/wt\tcmd", timeout=5, out=lambda _l: None))
-        saved = {k: os.environ.get(k) for k in ("TMPDIR", lint_lock.SLOT_ENV)}
-        self.addCleanup(lambda: [os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v) for k, v in saved.items()])
-        niced = []
-        real_nice = os.nice
-        os.nice = lambda n: niced.append(n) or 0
-        self.addCleanup(setattr, os, "nice", real_nice)
-        base = os.path.join(self.cache, "tmp")
-        os.makedirs(base)
-        changes = lint_lock.enter_slot(second, {"TMPDIR": base}, base_tmp=base)
-        self.assertEqual(changes[lint_lock.SLOT_ENV], "2")
-        self.assertEqual(changes["TMPDIR"], os.path.join(base, "s2"))
-        self.assertTrue(os.path.isdir(changes["TMPDIR"]))
-        self.assertEqual(niced, [lint_lock.SLOT_NICE])
-        again = lint_lock.enter_slot(second, {"TMPDIR": changes["TMPDIR"]}, base_tmp=changes["TMPDIR"])
-        self.assertEqual(again["TMPDIR"], changes["TMPDIR"], "entering twice does not nest")
-        self.assertEqual(lint_lock.enter_slot(first, {"TMPDIR": base}, base_tmp=base)["TMPDIR"], base, "slot 1 keeps the caller's TMPDIR")
-        self.assertEqual(lint_lock.enter_slot(None), {})
-        single = lint_lock.RunLock(self.env)
-        self.assertEqual(lint_lock.enter_slot(single), {})  # one slot: nothing changes
+    def test_each_slot_has_its_own_cargo_target_directory(self):
         # The Cargo target directory follows the slot.
         import lint_cache
 
@@ -502,100 +405,77 @@ class SlotTests(Base):
         two = lint_cache.cargo_target_dir("hams_com", {"XDG_CACHE_HOME": self.cache, "HAMS_LINT_SLOT": "2"})
         self.assertEqual(two, one + "-s2")
         self.assertEqual(lint_cache.cargo_target_dir("hams_com", {"XDG_CACHE_HOME": self.cache, "HAMS_LINT_SLOT": "1"}), one)
-        for lock in (first, second):
-            lock.release()
 
 
-class BurstSlotTests(Base):
-    """Tests [@ANCHOR: lint_lock:burst_slot_count] [@ANCHOR: lint_lock:total_slot_count] [@ANCHOR: lint_lock:burst_headroom]
-    [@ANCHOR: lint_lock:burst_limits] [@ANCHOR: lint_lock:mem_available_gb] [@ANCHOR: lint_lock:try_burst]: extra lint slots that open only
-    while the machine has spare processors."""
+class SchedulerTests(Base):
+    """Tests [@ANCHOR: lint_lock:try_admit] [@ANCHOR: lint_lock:run_need_gb] [@ANCHOR: lint_lock:known_peaks]
+    [@ANCHOR: lint_lock:burst_headroom] [@ANCHOR: lint_lock:burst_limits]: when the next queued heavy run starts."""
 
     def setUp(self):
         super().setUp()
-        self.env = dict(self.env, HAMS_LINT_SLOTS="2", HAMS_LINT_BURST_SLOTS="2", HAMS_LINT_BURST_SPACING_SECONDS="0")
+        self.env = {"XDG_CACHE_HOME": self.cache}
         os.makedirs(lint_lock.cache_dir(self.env), exist_ok=True)
+        self.qdir = lint_lock.queue_dir(self.env)
 
-    def test_burst_slots_come_from_the_environment_then_the_machine_entry_then_none(self):
-        no_file = {"HAMS_LINT_SLOTS_FILE": os.path.join(self.cache, "no_such_slots_file")}  # a real slots file must not leak in
-        table = os.path.join(self.cache, "machines.json")
-        with open(table, "w", encoding="utf-8") as handle:
-            json.dump({"machines": {"devbox": {"lint_slots": 4, "lint_burst_slots": 8}, "other": {"lint_slots": 2}}}, handle)
-        self.assertEqual(lint_lock.burst_slot_count(no_file, table), 8)
-        self.assertEqual(lint_lock.total_slot_count(no_file, table), 12)
-        self.assertEqual(lint_lock.burst_slot_count(dict(no_file, HAMS_LINT_BURST_SLOTS="3"), table), 3)
-        self.assertEqual(lint_lock.burst_slot_count(dict(no_file, HAMS_LINT_BURST_SLOTS="0"), table), 0)
-        self.assertEqual(lint_lock.burst_slot_count(dict(no_file, HAMS_LINT_MACHINE="other"), table), 0, "no entry: no burst")
-        for bad in ("x", "-1", "2.5", ""):
-            self.assertEqual(lint_lock.burst_slot_count(dict(no_file, HAMS_LINT_BURST_SLOTS=bad), table), 0, bad)
-        self.assertEqual(lint_lock.burst_slot_count(dict(no_file, HAMS_LINT_BURST_SLOTS="99"), table), 11, "base plus burst never passes the 15 slots")
-        self.assertEqual(lint_lock.burst_slot_count(no_file, os.path.join(self.cache, "missing.json")), 0)
-
-    def test_the_committed_inventory_opens_burst_slots_on_the_dev_box_only(self):
-        self.assertGreater(lint_lock.burst_slot_count({"HAMS_LINT_MACHINE": "devbox"}), 0)
-        for name in ("mac1-vm", "bruce17", "bruce-yoga"):
-            self.assertEqual(lint_lock.burst_slot_count({"HAMS_LINT_MACHINE": name}), 0, name)
-
-    def test_headroom_needs_idle_processors_no_waiting_tasks_and_memory_and_refuses_what_it_cannot_measure(self):
-        limits = (60.0, 10.0, 24.0)
-        self.assertTrue(lint_lock.burst_headroom(20.0, 1.0, 80.0, *limits)[0])
-        for args, word in (((60.0, 1.0, 80.0), "busy"), ((20.0, 10.0, 80.0), "waited"), ((20.0, 1.0, 10.0), "memory"),
-                           ((None, 1.0, 80.0), "measured"), ((20.0, None, 80.0), "measured"), ((20.0, 1.0, None), "measured")):
-            ok, why = lint_lock.burst_headroom(*args, *limits)
-            self.assertFalse(ok, args)
-            self.assertIn(word, why)
-
-    def test_limits_and_memory_reading(self):
-        self.assertEqual(lint_lock.burst_limits({}), (60.0, 10.0, 24.0, 20.0))
-        self.assertEqual(lint_lock.burst_limits({"HAMS_LINT_BURST_BUSY_PERCENT": "30", "HAMS_LINT_BURST_PSI_PERCENT": "x",
-                                                 "HAMS_LINT_BURST_MIN_MEM_GB": "8", "HAMS_LINT_BURST_SPACING_SECONDS": "5"}), (30.0, 10.0, 8.0, 5.0))
-        meminfo = os.path.join(self.cache, "meminfo")
-        with open(meminfo, "w", encoding="utf-8") as handle:
-            handle.write("MemTotal: 1000 kB\nMemAvailable: 2097152 kB\n")
-        self.assertEqual(lint_lock.mem_available_gb(meminfo), 2.0)
-        self.assertIsNone(lint_lock.mem_available_gb(os.path.join(self.cache, "none")))
-
-    def test_a_burst_slot_is_taken_only_with_headroom_and_only_after_the_base_slots(self):
+    def running(self, reserve_gb=0.0):
+        """A held run of this process (the queue ticket, the holder record and slot 1)."""
         lock = lint_lock.RunLock(self.env)
-        self.assertEqual((lock.base, lock.slots), (2, 4))
-        base_holders = [lint_lock.RunLock(self.env) for _ in range(2)]
-        for holder in base_holders:
-            self.assertTrue(holder._try_flock())
-            self.addCleanup(holder.release)
-        self.assertEqual(sorted(h.slot for h in base_holders), [1, 2])
-        self.assertFalse(lock._try_burst(headroom=lambda: False), "no headroom: no burst slot")
-        self.assertIsNone(lock.slot)
-        self.assertTrue(lock._try_burst(headroom=lambda: True))
-        self.assertEqual(lock.slot, 3, "the lowest free burst slot")
+        self.assertTrue(lock._lock_slot(1))
+        ticket = lock_queue.take_ticket(self.qdir, info="/wt\tcmd")
+        lock_queue.write_holder(self.qdir, "/wt\tcmd", slot=1, ticket=ticket, reserve_gb=reserve_gb)
         self.addCleanup(lock.release)
-        other = lint_lock.RunLock(self.env)
-        self.assertTrue(other._try_burst(headroom=lambda: True))
-        self.assertEqual(other.slot, 4)
-        self.addCleanup(other.release)
-        third = lint_lock.RunLock(self.env)
-        self.assertFalse(third._try_burst(headroom=lambda: True), "every slot is taken")
+        lock.ticket = ticket
 
-    def test_a_burst_slot_waits_for_the_spacing_after_the_last_one(self):
-        env = dict(self.env, HAMS_LINT_BURST_SPACING_SECONDS="30")
-        os.makedirs(lint_lock.cache_dir(env), exist_ok=True)
-        first = lint_lock.RunLock(env)
-        taken = [lint_lock.RunLock(env) for _ in range(2)]
-        for lock in taken:
-            self.assertTrue(lock._lock_slot(len([t for t in taken if t.slot]) + 1))
-            self.addCleanup(lock.release)
-        self.assertTrue(first._try_burst(headroom=lambda: True))
-        self.addCleanup(first.release)
-        second = lint_lock.RunLock(env)
-        self.assertFalse(second._try_burst(headroom=lambda: True), "20 s spacing not over")
-        later = time.time() + 31
-        self.assertTrue(second._try_burst(headroom=lambda: True, now=lambda: later))
-        self.addCleanup(second.release)
-
-    def test_a_run_with_no_burst_slots_never_looks_at_the_machine(self):
-        lock = lint_lock.RunLock(dict(self.env, HAMS_LINT_BURST_SLOTS="0"))
-        self.assertEqual((lock.base, lock.slots), (2, 2))
-        self.assertTrue(lock._try_flock())
+    def admit(self, hold=lambda _e, **_k: "", now=time.time, **need):
+        lock = lint_lock.RunLock(self.env)
+        lock.need_gb = need.get("need_gb", 1.0)
+        admitted = lock._try_admit(hold=hold, now=now)
         self.addCleanup(lock.release)
+        return admitted
+
+    def test_an_empty_machine_starts_a_run_however_full_it_is(self):
+        self.assertTrue(self.admit(hold=lambda _e, **_k: "full"))
+
+    def test_a_second_run_needs_room_memory_for_its_peak_and_the_spacing(self):
+        self.running(reserve_gb=20.0)
+        asked = []
+
+        def hold(_environ, min_mem_gb):
+            asked.append(min_mem_gb)
+            return "full" if len(asked) == 1 else ""
+
+        self.assertFalse(self.admit(hold=hold, need_gb=5.0), "no room")
+        self.assertGreater(asked[0], 16.0 + 5.0 + 19.0, "the floor, its own peak and what the running one has yet to take")
+        self.assertTrue(self.admit(hold=hold))
+        self.assertFalse(self.admit(), "30 s spacing after a start")
+        self.assertTrue(self.admit(now=lambda: time.time() + 31))
+
+    def test_a_waiting_merge_check_goes_before_an_earlier_agents_run(self):
+        sleeper = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+        self.addCleanup(sleeper.wait)
+        self.addCleanup(sleeper.kill)
+        lock_queue.take_ticket(self.qdir, info="/agent\tcmd")
+        lock_queue.take_ticket(self.qdir, info=lint_lock.MERGE_MARK + "/merge\tcmd", pid=sleeper.pid)
+        self.assertFalse(self.admit(), "the merge check's turn, though it came later")
+
+    def test_the_reservation_is_the_largest_step_peaks_side_by_side(self):
+        with open(os.path.join(self.cache, "a.json"), "w", encoding="utf-8") as handle:
+            json.dump({"peak_gb": {"x": 6.0, "y": 2.0}}, handle)
+        peaks = lint_lock.known_peaks(self.cache)
+        self.assertEqual(lint_lock.run_need_gb(["x", "y", "z"], peaks, 2), 8.0)
+        self.assertEqual(lint_lock.run_need_gb([], peaks, 4), 1.0)
+
+    def test_headroom_is_the_gates_rule_with_a_memory_floor_and_needs_a_measurement(self):
+        asked = []
+
+        def hold(environ, **kw):
+            asked.append(kw)
+            return "" if not asked[1:] else "full"
+
+        self.assertTrue(lint_lock.burst_headroom({}, hold)[0])
+        self.assertEqual(asked, [{"min_mem_gb": 24.0, "require": True}])
+        self.assertEqual(lint_lock.burst_headroom({}, hold), (False, "full"))
+        self.assertEqual(lint_lock.burst_limits({"HAMS_LINT_BURST_MIN_MEM_GB": "8", "HAMS_LINT_BURST_SPACING_SECONDS": "x"}), (8.0, 20.0))
 
 
 class MutationPinTests(Base):
@@ -611,15 +491,6 @@ class MutationPinTests(Base):
         take, reason = lint_lock.lock_decision({"HAMS_LINT_CHEAP_SECONDS": "100"}, ["a"], {"a": 5.0})
         self.assertEqual((take, reason), (False, "cheap run (known steps total at most 100 s)"))
         self.assertEqual(lint_lock.lock_decision({}, ["a"], heavy), (True, "heavy run"))
-
-    def test_mem_available_is_none_when_the_line_is_missing_or_malformed(self):
-        path = os.path.join(self.cache, "meminfo2")
-        with open(path, "w", encoding="utf-8") as handle:
-            handle.write("MemTotal: 1000 kB\nMemFree: 5 kB\n")
-        self.assertIsNone(lint_lock.mem_available_gb(path))
-        with open(path, "w", encoding="utf-8") as handle:
-            handle.write("MemAvailable: lots kB\n")
-        self.assertIsNone(lint_lock.mem_available_gb(path))
 
 
 if __name__ == "__main__":  # pragma: no cover

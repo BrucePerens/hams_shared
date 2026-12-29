@@ -1004,43 +1004,14 @@ Returns an int from 1 to `runner_slots.MAX_SLOTS` (15): `HAMS_LINT_SLOTS` when s
 (`lint_cache.machine_name`: the entry whose `hostnames` hold this host's name, else `devbox`), else 1. A value that is not a whole number in range
 gives 1 rather than an error (a typo must not stop the lint). Special concerns: reads one small file, no other side effects. Tests: `SlotTests` in `test_lint_lock.py`.
 
-### `[@ANCHOR: lint_lock:burst_slot_count]` `burst_slot_count(environ=None, machines_file=None)`
+### `[@ANCHOR: lint_lock:burst_headroom]` `burst_headroom(environ=None, hold=host_pressure.hold)`
 
-Purpose: how many EXTRA lint slots the machine opens while it has spare processors (written 2026-11-08 after a day in which the dev box sat at 5 to 10 % CPU while fifteen agents waited
-for its four slots: a run uses about two cores on average, because its longest step is serial; 75 of 142 measured runs queued for a slot). Returns an int from 0 to `runner_slots.MAX_SLOTS`
-minus `slot_count`: `HAMS_LINT_BURST_SLOTS` when set, else `lint_burst_slots` of the machine's entry in `lint_machines.json` (the dev box: 8), else 0. A value that is not a whole number
-gives 0 (a typo must not add runs); a sum above 15 is cut. A burst slot is taken only when `burst_headroom` holds (`RunLock._try_burst`); the base slots start as before. Reads one small file, no
-side effects. Tests: `BurstSlotTests` in `test_lint_lock.py`.
-
-### `[@ANCHOR: lint_lock:total_slot_count]` `total_slot_count(environ=None, machines_file=None)`
-
-Purpose: base plus burst slots, the most heavy runs that can be live at once: what the FIFO queue (`lock_queue` `slots`), `--lock-status` and `RunLock.slots` count. Returns an int
-(`slot_count + burst_slot_count`). `jobs_per_slot` follows the base count (a burst run has as many parallel steps as a base run); a burst slot K has its own TMPDIR and Cargo directory (`-sK`) like any slot. Tests: `BurstSlotTests`.
-
-### `[@ANCHOR: lint_lock:burst_headroom]` `burst_headroom(busy, psi, mem_gb, busy_limit, psi_limit, min_mem_gb)`
-
-Purpose: the test for opening a burst slot, stricter than the saturation gate (`saturated`): the base slots start whenever the box is not saturated (busy at least 92 % AND stall at least 25 %), a
-burst slot only when it is mostly idle. Arguments: `busy` percent 0 to 100 (`cpu_busy_percent`), `psi` percent (`cpu_stall`), `mem_gb` available GiB (`mem_available_gb`); any of the three may be
-None. Returns `(ok, reason)`: ok when `busy < busy_limit`, `psi < psi_limit` and `mem_gb >= min_mem_gb`; a signal that is None refuses (nothing is added blind). Pure. Tests: `BurstSlotTests`.
+Purpose: may one more run or worker start beside the base slots. Returns `(ok, reason)`: the gate's own rule (`host_pressure.hold`) with the burst memory floor, refusing when idle time or memory
+cannot be measured. Tests: `BurstSlotTests`.
 
 ### `[@ANCHOR: lint_lock:burst_limits]` `burst_limits(environ=None)`
 
-Purpose: the four numbers a burst slot needs. Returns `(busy percent, pressure percent, minimum available GiB, spacing seconds)` from `HAMS_LINT_BURST_BUSY_PERCENT` (60),
-`HAMS_LINT_BURST_PSI_PERCENT` (10), `HAMS_LINT_BURST_MIN_MEM_GB` (24) and `HAMS_LINT_BURST_SPACING_SECONDS` (20); an unreadable or non-finite value means its default. Pure. Tests: `BurstSlotTests`.
-
-### `[@ANCHOR: lint_lock:mem_available_gb]` `mem_available_gb(path="/proc/meminfo")`
-
-Purpose: the machine's `MemAvailable` in GiB. Returns a float, or None when the file cannot be read or has no such line. Reads one file. Tests: `BurstSlotTests`.
-
-Argument `path` is the meminfo file, default `/proc/meminfo` (tests pass a fixture). It finds the `MemAvailable:` line (kB), divides by 1024 x 1024 and returns GiB; an `OSError`, a `ValueError`, an empty line or no such line returns None, which `burst_headroom` treats as "not enough memory" so a burst slot is refused rather than guessed. Called by `lint_lock.py`, `lint_batch.py` and `lint_exec.py` when deciding whether an extra burst slot may start. No locks. Test: `test_lint_lock.py`.
-
-### `[@ANCHOR: lint_lock:try_burst]` `RunLock._try_burst(headroom=None, now=time.time)`
-
-Purpose: one non-blocking attempt to take a burst slot (slots above `slot_count`). Takes an flock of its own, `<cache>/hams-lint/burst.admit`, with LOCK_NB: a waiter that cannot get it returns False
-and tries again at its next poll, so only one waiter at a time looks at the machine. Under that lock it refuses when another burst slot was taken less than `HAMS_LINT_BURST_SPACING_SECONDS` ago (the
-mtime of the file; a run that has just started has not loaded the processors yet, so without the spacing every waiter would see an idle box and start at once), or when `burst_headroom` fails
-(0.5 s of `/proc/stat`, `/proc/pressure/cpu`, `/proc/meminfo`; `headroom`, a function returning bool, replaces the measurement in tests), else takes the lowest free burst slot, stamps the file and
-returns True with the slot in `self.slot` and its lock in `self.fd`. Returns False when no burst slot is free. Blocks for the sample only. Tests: `BurstSlotTests`.
+Purpose: returns `(minimum available GiB, spacing seconds)` from `HAMS_LINT_BURST_MIN_MEM_GB` (24) and `HAMS_LINT_BURST_SPACING_SECONDS` (20); an unreadable or non-finite value means its default. Pure. Tests: `BurstSlotTests`.
 
 ### `[@ANCHOR: lint_lock:machine_load_ratio]` `machine_load_ratio(environ=None, machines_file=None)`
 
@@ -1056,39 +1027,15 @@ Returns a list of paths, first match wins: `[$HAMS_LINT_SLOTS_FILE]` alone when 
 line of the file is the number (1 to 15). A file that does not exist is skipped; one whose first line is not a whole number in range means one slot (a typo must not become the inventory's
 default). Argument `environ`: dict or `None` for `os.environ`. No side effects. Tests: `test_slot_count_reads_the_setting_files_in_order` in `test_lint_lock.py`.
 
-### `[@ANCHOR: lint_lock:jobs_per_slot]` `jobs_per_slot(cpu_count, slots)`
+### `[@ANCHOR: lint_lock:wait_for_room]` `wait_for_room(timeout, environ=None, hold=host_pressure.hold, sleep=..., now=..., out=print)`
 
-Purpose: the default `-j` of a lint run. A lone run starts half the CPUs of parallel steps; with several slots each run takes its share of three quarters of the CPUs (the dev box: 32 threads, 6 slots, 4 each; 6 with 4 slots until 2026-11-21; 4 until 2026-11-08, when a hams_shared run was measured
-at 445 s wall against a 225 s longest step because its fifth heavy step waited for a free job). The runs are niced and start only when the processors are not saturated. Arguments: `cpu_count` int, `slots` int. Returns an int, at least 2 with several slots, at least 1 always.
-`$HAMS_LINT_JOBS` and `-j` still override. Pure. Tests: `test_jobs_are_shared_out_so_all_slots_together_stay_at_three_quarters_of_the_cpus` in `test_lint_lock.py`.
+Purpose: block while `host_pressure.hold` says the machine has no room. Returns True when the run may start (also at once when `HAMS_SKIP_CI_LOAD_GATE=1`), False after `timeout` seconds (it prints why).
+Polls every 15 s. Test: `test_the_gate_holds_for_room_not_for_the_load_average_unless_a_limit_was_set` in `test_lint_lock.py`.
 
-### `[@ANCHOR: lint_lock:cpu_stall]` `cpu_stall(path="/proc/pressure/cpu")`
+### `[@ANCHOR: lint_lock:gate]` `gate(environ, load_limit_override=None, load_timeout_override=None, out=print, hold=host_pressure.hold)`
 
-Purpose: one input of the lint load gate, the same figure test.py's CI load gate reads (`read_cpu_pressure`, #438). Returns `some avg10` of the kernel's pressure file as a float
-percentage (the share of the last ten seconds in which a runnable task waited for a CPU), or `None` when the file is missing, unreadable or not a finite number. No side effects. The load
-average is not used because it counts every runnable or disk-waiting task: it was 86 on the dev box at 18 % stall (2026-11-08). Argument `path`: tests pass a temporary file.
-Tests: `test_cpu_stall_reads_psi_some_avg10_and_the_gate_prefers_it_to_the_load_average` in `test_lint_lock.py`.
-
-### `[@ANCHOR: lint_lock:cpu_busy_percent]` `cpu_busy_percent(window=1.0, path="/proc/stat", sleep=time.sleep)`
-
-Purpose: the second input, the processors' busy percentage (0 to 100) over `window` seconds from two samples of /proc/stat's first line (everything but idle and iowait). Returns a float, or
-`None` when the file cannot be parsed or the counters did not move. Blocks for `window` seconds. Same test.
-
-### `[@ANCHOR: lint_lock:saturated]` `saturated(busy, psi, busy_limit, psi_limit)`
-
-Purpose: test.py's rule (`evaluate_cpu_saturation_gate`) for the lint gate. Returns `(bool, reason)`: saturated only when BOTH `busy` and `psi` are at or above their limits (92 % busy and 25 % pressure
-by default); a missing signal leaves the other to decide alone; neither means not saturated. Pure. Limits come from `saturation_limits()`: `HAMS_CI_LOAD_GATE_CPU_BUSY_PERCENT`, `HAMS_CI_LOAD_GATE_PSI_PERCENT`.
-Same test.
-
-### `[@ANCHOR: lint_lock:wait_for_stall]` `wait_for_stall(timeout, environ=None, busy=cpu_busy_percent, psi=cpu_stall, sleep=..., now=..., out=print)`
-
-Purpose: block until the processors are not saturated. Returns True when the run may start (also at once when `HAMS_SKIP_CI_LOAD_GATE=1` or nothing can be measured), False after `timeout`
-seconds (it prints why). Polls every 15 s. Same test.
-
-### `[@ANCHOR: lint_lock:gate]` `gate(environ, load_limit_override=None, load_timeout_override=None, out=print, stall=cpu_stall, measurable_busy=...)`
-
-Purpose: the one load gate `begin_heavy_run` applies. Uses `wait_for_stall` when the saturation can be measured and nobody set a load limit (`--load-limit`, `HAMS_LINT_LOAD_LIMIT`,
-`HAMS_CI_LOAD_GATE_RATIO`); otherwise the 1-minute load average against `load_limit`, as before. Returns True when the run may start. Same test.
+Purpose: the one gate `begin_heavy_run` applies. `wait_for_room`, unless somebody set a load limit (`--load-limit`, `HAMS_LINT_LOAD_LIMIT`, `HAMS_CI_LOAD_GATE_RATIO`); then the 1-minute load average
+against `load_limit`. Returns True when the run may start. Same test.
 
 ### `[@ANCHOR: lint_lock:slot_lock_path]` `slot_lock_path(slot, environ=None)`
 
@@ -1252,36 +1199,28 @@ back for nothing. The gate holds the run only while
 several free slots the oldest waiters (as many as there are free slots) are all heads and gate at the same time, so one run's gate never holds the other slots
 behind it. The lint run lock (`lint_lock.py`) has its own load gate and is not changed.
 
-### `[@ANCHOR: test:read_cpu_counters]` `read_cpu_counters(proc_root="/proc")`
+## The scheduler of heavy lint runs
 
-Purpose: one sample of the processors' time. Returns `(busy, total)` jiffies summed over all processors from the first line of `<proc_root>/stat`: `busy` is everything but
-idle and iowait (a processor waiting for the disk has spare time), `total` the sum of the first eight counters (guest times are already inside user and nice). `None` when the
-file is unreadable or malformed. Reads one small file.
+One queue for merge checks and agents' runs, with no fixed number of runs (Bruce, 2026-12-29). `RunLock._try_admit` starts a run at once on an empty machine; else the waiter's turn must have come (merge checks, marked by `HAMS_RUN_PRIORITY=merge`, first), 30 s passed since the last start, the machine has room and the run's recorded memory peak fits beside what running ones have yet to take. `HAMS_LINT_SCHEDULER=off` leaves only the slot cap (tests). [@ANCHOR: lint_lock:try_admit]
 
-### `[@ANCHOR: test:read_cpu_pressure]` `read_cpu_pressure(proc_root="/proc")`
+- `run_need_gb(pending_names, peaks, jobs)` is the reservation: the `jobs` largest step peaks, 1 GiB for a step never measured. [@ANCHOR: lint_lock:run_need_gb]
+- `known_peaks()` reads each step's largest recorded peak from the result caches; `hang_guard` measures a running step's process tree every 3 s. [@ANCHOR: lint_lock:known_peaks]
+- `host_pressure.tree_rss_gb(pid)` is the resident memory of a process and its descendants. [@ANCHOR: host_pressure:tree_rss_gb]
+- `host_pressure.free_jobs()` is a run's `-j`: one step per idle processor, at least 2. [@ANCHOR: host_pressure:free_jobs]
 
-Purpose: the `some avg10` value of `<proc_root>/pressure/cpu`: the percentage of the last ten seconds in which at least one runnable task waited for a processor. Returns a float,
-or `None` when the kernel has no pressure-stall information, the file is unreadable, or the value is not finite.
+## When the machine may take more work (`host_pressure.py`)
 
-### `[@ANCHOR: test:measure_cpu_busy_percent]` `measure_cpu_busy_percent(sleep_func=time.sleep, window=1.0, read=read_cpu_counters)`
+One rule for the lint gate, its burst slots and extra workers, and test.py's gate (Bruce, 2026-12-29): add no work while the processors were less than 10 % idle over about a minute
+(`HAMS_GATE_MIN_IDLE_PERCENT`), while tasks waited for memory 10 % or more of the last minute (`/proc/pressure/memory`, `HAMS_GATE_MEM_PSI_PERCENT`), or with little memory available (16 GiB,
+`HAMS_GATE_MIN_MEM_GB`). The load average and CPU pressure hold nothing; CPU pressure is only named in the reason.
 
-Purpose: the processors' busy percentage (0 to 100) over `window` seconds: a sample, `sleep_func(window)`, a second sample. Returns `None` when either sample fails or the counters did
-not advance. Blocks for `window`.
-
-### `[@ANCHOR: test:evaluate_cpu_saturation_gate]` `evaluate_cpu_saturation_gate(runner_workers, cpu_busy_percent, psi_some_avg10, busy_limit, psi_limit, load_average_1min=None, cpu_count=1, load_ratio=None)`
-
-Purpose: the gate's decision, pure so that every boundary is testable without a loaded machine.
-
-| Argument | Type | Meaning |
-|---|---|---|
-| `runner_workers` | list | `find_runner_worker_processes()`; not busy by itself, named in the reason when the processors are saturated. |
-| `cpu_busy_percent` | float or `None` | `measure_cpu_busy_percent()`. |
-| `psi_some_avg10` | float or `None` | `read_cpu_pressure()`. |
-| `busy_limit`, `psi_limit` | float | The percentages at or above which each signal counts as saturated. |
-| `load_average_1min`, `cpu_count`, `load_ratio` | float, int, float or `None` | The legacy rule (`evaluate_ci_load_gate`), applied only when `load_ratio` is not `None`, which `wait_for_ci_load_to_subside` passes when `HAMS_CI_LOAD_GATE_RATIO` is set. |
-
-Returns `(busy, reason)`; `reason` is the sentence printed to the operator and is empty when not busy. Busy only when both signals are at or above their limits (busy time with no waiting
-task is a box that is keeping up; waiting tasks with idle processors are the many-short-processes case the load average mistakes for load).
+- `limits(environ=None)` returns those three numbers. [@ANCHOR: host_pressure:limits]
+- `read_ticks(proc_root)` returns `(idle, total)` jiffies from `stat` (iowait counts as idle), or None. [@ANCHOR: host_pressure:read_ticks]
+- `pressure(resource, proc_root)` returns `some avg60` of `pressure/<resource>`, or None. [@ANCHOR: host_pressure:pressure]
+- `mem_available_gb(proc_root)` returns `MemAvailable` in GiB, or None. [@ANCHOR: host_pressure:mem_available_gb]
+- `idle_percent(environ, proc_root, sleep, now)` returns the idle share over about the last minute. Callers share their samples in `~/.cache/hams-lint/cpu.samples` (`HAMS_CPU_SAMPLES`); with none 30 to 90 seconds old it measures for 2 seconds. [@ANCHOR: host_pressure:idle_percent]
+- `verdict(...)` is the pure decision: the reason to hold, or `""`; a signal that is None does not hold. [@ANCHOR: host_pressure:verdict]
+- `hold(environ, min_mem_gb, proc_root, require, ...)` is `verdict` of this machine now; `require` also holds when it cannot measure. [@ANCHOR: host_pressure:hold]
 
 ## Concurrent test slots (ADR 0116)
 

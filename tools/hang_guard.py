@@ -29,6 +29,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import agent_procs  # noqa: E402
+import host_pressure  # noqa: E402
 
 FACTOR, FLOOR, CAP, NO_HISTORY, RUN_CAP = 4.0, 300.0, 3600.0, 1800.0, 7200.0
 RECENT_RUNS = 7
@@ -206,6 +207,9 @@ def lock_wait_seconds(path, now=None):
 
 
 # [@ANCHOR: hang_guard:run_limited]
+PEAK_SECONDS = 3.0  # how often a running step's memory is read; a step shorter than this records none
+
+
 def run_limited(argv, limit, label, directory=None, extend_for_lock_wait=False, **popen_kwargs):
     """`subprocess.run(argv, capture_output, text)` with a wall-clock `limit` in seconds. Returns (completed process, report path or None,
     timed_out). On timeout: the hang report is written first, then the child's own group is stopped (`stop_own_group`); the output read so
@@ -228,6 +232,7 @@ def _run_limited(argv, limit, label, directory, wait_file, popen_kwargs):
     info = agent_procs.read_proc(proc.pid)
     start_ticks = info.start_ticks if info else 0
     started = time.monotonic()
+    peak = 0.0
     try:
         while True:
             allowed = limit + (lock_wait_seconds(wait_file) if wait_file else 0.0)
@@ -235,11 +240,12 @@ def _run_limited(argv, limit, label, directory, wait_file, popen_kwargs):
             if left <= 0:
                 raise subprocess.TimeoutExpired(argv, limit)
             try:
-                out, err = proc.communicate(timeout=min(left, 5.0) if wait_file else left)
-                return subprocess.CompletedProcess(argv, proc.returncode, out, err), None, False
+                out, err = proc.communicate(timeout=min(left, PEAK_SECONDS))
+                done = subprocess.CompletedProcess(argv, proc.returncode, out, err)
+                done.peak_gb = peak
+                return done, None, False
             except subprocess.TimeoutExpired:
-                if not wait_file:
-                    raise
+                peak = max(peak, host_pressure.tree_rss_gb(proc.pid))
     except subprocess.TimeoutExpired:
         pass
     path = write_hang_report(proc.pid, label, f"still running after {limit:.0f} s (wall-clock limit)", directory)

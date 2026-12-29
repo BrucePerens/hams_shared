@@ -472,31 +472,21 @@ def batches_that_may_run(environ=None):
 
 # [@ANCHOR: lint_batch:batch_limit]
 def batch_limit(environ=None, headroom=None, ttl=5.0, now=time.monotonic):
-    """The `max_running` of a lint batch queue: None when `HAMS_BATCH_MAX_RUNNING` is set (that number wins), the base slot count
-    (`batches_that_may_run`) on a machine with no burst slots, else a function that returns the base count plus the burst slots while the machine has
-    spare processors (`lint_lock.burst_headroom`, measured at most once per `ttl` seconds) and the base count otherwise. So a request that arrives
-    when every base slot has a batch starts a batch of its own at once if the processors are mostly idle, and joins the forming batch (the
-    coalescing that saves work under load) when they are not. `headroom` replaces the measurement (tests). Full entry: tools/README.md."""
+    """The `max_running` of a lint batch queue: None when `HAMS_BATCH_MAX_RUNNING` is set (that number wins), else a function that returns the
+    slot count while the machine has room (`lint_lock.burst_headroom`, measured at most once per `ttl` seconds) and 1 otherwise, so a
+    request that arrives when there is no room joins the forming batch. `headroom` replaces the measurement (tests)."""
     environ = os.environ if environ is None else environ
-    base = batches_that_may_run(environ)
-    if base is None:
+    most = batches_that_may_run(environ)
+    if most is None:
         return None
-    burst = lint_lock.burst_slot_count(environ)
-    if not burst:
-        return base
     memo = {"at": None, "ok": False}
 
     def limit():
         stamp = now()
         if memo["at"] is None or stamp - memo["at"] >= ttl:
-            if headroom is not None:
-                memo["ok"] = bool(headroom())
-            else:
-                busy_limit, psi_limit, min_mem, _spacing = lint_lock.burst_limits(environ)
-                memo["ok"] = lint_lock.burst_headroom(lint_lock.cpu_busy_percent(0.5), lint_lock.cpu_stall(), lint_lock.mem_available_gb(),
-                                                      busy_limit, psi_limit, min_mem)[0]
+            memo["ok"] = bool(headroom()) if headroom is not None else lint_lock.burst_headroom(environ)[0]
             memo["at"] = stamp
-        return base + burst if memo["ok"] else base
+        return most if memo["ok"] else 1
 
     return limit
 
