@@ -41,6 +41,9 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
+# test.py runs only from the top of a checkout: hams_shared itself, or hams_open where hams_shared is a plain directory of it.
+_CHECKOUT_ROOT = subprocess.run(["git", "-C", _HERE, "rev-parse", "--show-toplevel"], capture_output=True, text=True).stdout.strip() \
+    or os.path.dirname(_HERE)
 sys.path.insert(0, _HERE)
 import lock_queue as lq  # noqa: E402
 import runner_slots as rs  # noqa: E402
@@ -821,7 +824,7 @@ class TestTestPyWiring(_TmpDirCase):
         env["HAMS_TEST_SLOTS"] = "1"
         env["HOME"] = self._tmp.name   # the report and progress files go here, not into the real ~/tmp (an account that cannot write them later)
         return subprocess.run(_test_py_argv("-u", "nonexistent_module", *args), env=env,
-                              capture_output=True, text=True, timeout=timeout, cwd=os.path.dirname(_HERE))
+                              capture_output=True, text=True, timeout=timeout, cwd=_CHECKOUT_ROOT)
 
     def hold(self):
         f = self.open_lock()
@@ -856,7 +859,7 @@ class TestTestPyWiring(_TmpDirCase):
                                       HAMS_SKIP_CI_LOAD_GATE="1", HAMS_ISOLATED_NS="1",
                                       PATH=_install_db_stand_ins(self._tmp.name)[0], **NO_POSTGRES_ENV),
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                             cwd=os.path.dirname(_HERE))
+                             cwd=_CHECKOUT_ROOT)
         try:
             for _ in range(300):
                 if lq.live_tickets(self.qdir, clean=False):
@@ -913,7 +916,7 @@ class TestSlotsWiring(_TmpDirCase):
 
     def run_test_py(self, *args, timeout=60, **extra_env):
         return subprocess.run(self.argv(*args), env=self.env(**extra_env), capture_output=True, text=True,
-                              timeout=timeout, cwd=os.path.dirname(_HERE))
+                              timeout=timeout, cwd=_CHECKOUT_ROOT)
 
     def hold_slot(self, slot):
         """What a running test.py holds for its slot: the flock and a holder record naming the slot
@@ -1021,7 +1024,7 @@ class TestSlotsWiring(_TmpDirCase):
         self.hold_slot(1)
         two = self.hold_slot(2)
         p = subprocess.Popen(self.argv("--wait"), env=self.env(HAMS_TEST_SLOTS="2"), stdout=subprocess.PIPE,
-                             stderr=subprocess.STDOUT, text=True, cwd=os.path.dirname(_HERE))
+                             stderr=subprocess.STDOUT, text=True, cwd=_CHECKOUT_ROOT)
         try:
             for _ in range(300):
                 if lq.live_tickets(self.qdir, clean=False):
@@ -1128,7 +1131,7 @@ class TestGuardAgainstTheSharedDatabase(_TmpDirCase):
         ]
         for words, extra in cases:
             r = subprocess.run(_test_py_argv("-u", "nonexistent_module", *words), env=dict(env, **extra),
-                               capture_output=True, text=True, timeout=60, cwd=os.path.dirname(_HERE))
+                               capture_output=True, text=True, timeout=60, cwd=_CHECKOUT_ROOT)
             self.assertEqual(r.returncode, 2, (words, extra, r.stdout, r.stderr))
             self.assertFalse(os.path.exists(log) and open(log, encoding="utf-8").read(),
                              "a rejected command line ran a database command: %r %r" % (words, extra))
