@@ -433,7 +433,14 @@ def main(argv=None):
     if not args.repos:
         parser.error("REPO is required")
     any_stale = False
+    seen = set()
     for repo in args.repos:
+        # hams_open/hams_shared, once a plain directory of hams_open rather than a repository of its own, is hams_open again
+        top = os.path.realpath(git(repo, "rev-parse", "--show-toplevel", check=False) or repo)
+        if top in seen:
+            print(f"== {repo}: part of {top}, already done")
+            continue
+        seen.add(top)
         if not args.no_fetch:
             git(repo, "fetch", "-q", "--prune", "origin", check=False)
         stale_seconds = 0 if args.branch else args.stale_minutes * 60
