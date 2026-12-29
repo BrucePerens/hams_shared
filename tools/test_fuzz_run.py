@@ -160,7 +160,10 @@ class EndToEndTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        env = mock.patch.dict(os.environ, {"HAMS_REPORTS_DIR": os.path.join(self.tmp.name, "rep"), "HAMS_JOBS_DIR": os.path.join(self.tmp.name, "jobs")})
+        # ram_dirs.py names a job's directory after the target ("fuzzlib-tlv"): in the real RAM root, a second test run on the box is
+        # refused while the first one owns it. Each test gets its own root and cache.
+        env = mock.patch.dict(os.environ, {"HAMS_REPORTS_DIR": os.path.join(self.tmp.name, "rep"), "HAMS_JOBS_DIR": os.path.join(self.tmp.name, "jobs"),
+                                           "HAMS_RAM_ROOT": os.path.join(self.tmp.name, "ram"), "XDG_CACHE_HOME": os.path.join(self.tmp.name, "cache")})
         env.start()
         self.addCleanup(env.stop)
         self.cargo = os.path.join(self.tmp.name, "cargo")
