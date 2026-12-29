@@ -926,8 +926,9 @@ def narrow_eslint_targets(targets, changed_paths, full_triggers=()):
 def find_eslint_toolchain(hams_shared_dir):
     """{"eslint_bin", "node_modules"} for the first hams_shared checkout that has ESLint installed,
     or None: `hams_shared_dir` itself, then the main worktree of its git repository (a worktree
-    of hams_shared has no node_modules)."""
-    candidates = [hams_shared_dir, lint_exec.main_worktree_of(hams_shared_dir)]
+    of hams_shared has no node_modules; where hams_shared is a plain directory of hams_open, the main hams_open checkout's
+    hams_shared)."""
+    candidates = [hams_shared_dir, lint_exec.main_checkout_path(hams_shared_dir)]
     for candidate in candidates:
         if not candidate:
             continue

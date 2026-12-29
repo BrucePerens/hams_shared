@@ -257,6 +257,19 @@ def _git_out(path, *args):
     return res.stdout.strip() if res.returncode == 0 else None
 
 
+# [@ANCHOR: lint_exec:main_checkout_path]
+def main_checkout_path(path):
+    """`path` as it lies in the MAIN checkout of the git repository that contains it (the same place below the top level), or
+    None. For the top of a hams_shared worktree that is `main_worktree_of`'s answer, the main hams_shared checkout; where hams_shared is a
+    plain directory of hams_open, `<hams_open worktree>/hams_shared` answers `<main hams_open>/hams_shared`, not the
+    main hams_open checkout (node_modules is in hams_shared, not at the top of hams_open)."""
+    main = main_worktree_of(path)
+    if not main:
+        return None
+    prefix = _git_out(path, "rev-parse", "--show-prefix")
+    return None if prefix is None else os.path.normpath(os.path.join(main, prefix))
+
+
 def repo_name(path):
     """hams_com or hams_open for a checkout or worktree, whatever its directory is called; None when it
     cannot be told. The directory's own name when it is one of the two, else the basename of its
