@@ -14,6 +14,77 @@ def git(root, *args):
     return subprocess.run(["git", "-C", root, "-c", "user.name=t", "-c", "user.email=t@t", *args], check=True, capture_output=True, text=True).stdout.strip()
 
 
+def dated_git(root, when, *args):
+    env = dict(os.environ, GIT_AUTHOR_DATE="@%d +0000" % when, GIT_COMMITTER_DATE="@%d +0000" % when)
+    return subprocess.run(["git", "-C", root, "-c", "user.name=t", "-c", "user.email=t@t", *args], check=True, capture_output=True,
+                          text=True, env=env).stdout.strip()
+
+
+class FoldedSharedHistoryTest(unittest.TestCase):
+    """hams_shared folded into hams_open as a plain directory, its history the fold commit's second parent. A doc read while it was a
+    submodule still finds hams_shared's anchors (in the pointer's commit) and hams_open's (on the first-parent line), and a watched
+    hams_shared file that did not change is not listed."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        saved = cef.CACHE_PATH
+        self.addCleanup(setattr, cef, "CACHE_PATH", saved)
+        cef.CACHE_PATH = os.path.join(self.tmp.name, "cache", "hashes.json")
+        base = 1_700_000_000
+        shared = os.path.join(self.tmp.name, "shared")
+        self.open = os.path.join(self.tmp.name, "hams_open")
+        self.com = os.path.join(self.tmp.name, "hams_com")
+        for root in (shared, self.open, os.path.join(self.com, "docs", "explain")):
+            os.makedirs(root)
+        for root in (shared, self.open, self.com):
+            git(root, "init", "-q", "-b", "main")
+        self.write(shared, "tools/x.py", "# " + A + "shared:thing]\ndef thing():\n    return 1\n")
+        dated_git(shared, base, "add", "-A")
+        dated_git(shared, base, "commit", "-q", "-m", "s1")
+        pinned = git(shared, "rev-parse", "HEAD")
+        self.write(self.open, "mod_o/code.py", "# " + A + "open:thing]\ndef other():\n    return 2\n")
+        git(self.open, "fetch", "-q", shared, "main")
+        git(self.open, "add", "-A")
+        git(self.open, "update-index", "--add", "--cacheinfo", "160000,%s,hams_shared" % pinned)
+        dated_git(self.open, base + 100, "commit", "-q", "-m", "o1")
+        # A hams_shared commit newer than hams_open's, older than the doc: the newest commit by date in the folded history
+        self.write(shared, "tools/y.py", "y = 1\n")
+        dated_git(shared, base + 200, "add", "-A")
+        dated_git(shared, base + 200, "commit", "-q", "-m", "s2")
+        tip = git(shared, "rev-parse", "HEAD")
+        doc = (f"# Doc\nWatches: hams_open/hams_shared/tools/x.py\n\n## One\n{A}shared:thing] and {A}open:thing].\n")
+        self.write(self.com, "docs/explain/doc.md", doc)
+        dated_git(self.com, base + 300, "add", "-A")
+        dated_git(self.com, base + 300, "commit", "-q", "-m", "c1")
+        sha = git(self.com, "rev-parse", "HEAD")
+        self.write(self.com, "docs/explain/doc.md", doc.replace("# Doc\n", f"# Doc\nRead against: {sha}\n"))
+        dated_git(self.com, base + 300, "commit", "-q", "-am", "c2")
+        # The fold: hams_shared's tree at `tip` becomes the directory, with hams_shared's history as the second parent.
+        git(self.open, "fetch", "-q", shared, "main")
+        git(self.open, "rm", "-q", "--cached", "hams_shared")
+        git(self.open, "read-tree", "--prefix=hams_shared/", tip)
+        tree = git(self.open, "write-tree")
+        fold = dated_git(self.open, base + 400, "commit-tree", tree, "-p", "HEAD", "-p", tip, "-m", "fold")
+        git(self.open, "reset", "-q", "--hard", fold)
+
+    def write(self, root, rel, text):
+        os.makedirs(os.path.dirname(os.path.join(root, rel)), exist_ok=True)
+        with open(os.path.join(root, rel), "w", encoding="utf-8") as handle:
+            handle.write(text)
+
+    # Tests [@ANCHOR: check_explain_freshness:check_docs]
+    def test_a_doc_read_before_the_fold_is_still_current(self):
+        self.assertEqual(git(self.open, "ls-tree", "HEAD", "hams_shared").split()[0], "040000")
+        self.assertEqual(cef.check_docs(self.com)[0], [])
+        self.write(self.open, "hams_shared/tools/x.py", "# " + A + "shared:thing]\ndef thing():\n    return 3\n")
+        git(self.open, "commit", "-q", "-am", "change")
+        problems = cef.check_docs(self.com)[0]
+        self.assertTrue(any("shared:thing: stale" in p for p in problems), problems)
+        self.assertTrue(any("watched file changed" in p and p.endswith("hams_open/hams_shared/tools/x.py") for p in problems), problems)
+        self.assertFalse(any("open:thing" in p for p in problems), problems)
+
+
 class ExplainFreshnessTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
