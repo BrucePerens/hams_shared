@@ -2383,10 +2383,13 @@ class CpuSaturationGateTests(unittest.TestCase):
         self.assertIn("HAMS_CI_LOAD_GATE_RATIO is set", reason)
         self.assertFalse(self.decide(20.0, 5.0, load_average_1min=45.0, cpu_count=32, load_ratio=3.0)[0])
 
-    def test_a_runner_worker_is_busy_whatever_the_processors_do(self):
-        busy, reason = self.decide(1.0, 0.0, workers=[{"pid": 7, "comm": "Runner.Worker", "uid": 1}])
+    def test_a_runner_worker_alone_is_not_busy_and_is_named_when_the_processors_are_saturated(self):
+        workers = [{"pid": 7, "comm": "Runner.Worker", "uid": 1}]
+        self.assertEqual(self.decide(30.0, 3.0, workers=workers), (False, ""))
+        busy, reason = self.decide(95.0, 40.0, workers=workers)
         self.assertTrue(busy)
-        self.assertIn("Runner.Worker", reason)
+        self.assertIn("saturated", reason)
+        self.assertIn("Runner.Worker process: pid 7", reason)
 
     def test_the_wait_ignores_a_load_average_in_the_thirties_and_waits_for_real_saturation(self):
         with tempfile.TemporaryDirectory() as root:

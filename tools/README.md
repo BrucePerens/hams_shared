@@ -1274,7 +1274,7 @@ Purpose: the gate's decision, pure so that every boundary is testable without a 
 
 | Argument | Type | Meaning |
 |---|---|---|
-| `runner_workers` | list | `find_runner_worker_processes()`; any entry makes the box busy. |
+| `runner_workers` | list | `find_runner_worker_processes()`; not busy by itself, named in the reason when the processors are saturated. |
 | `cpu_busy_percent` | float or `None` | `measure_cpu_busy_percent()`. |
 | `psi_some_avg10` | float or `None` | `read_cpu_pressure()`. |
 | `busy_limit`, `psi_limit` | float | The percentages at or above which each signal counts as saturated. |
