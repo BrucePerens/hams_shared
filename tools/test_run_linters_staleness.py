@@ -46,6 +46,24 @@ class TestSharedCheckoutStaleness(unittest.TestCase):
         self.assertEqual(run_linters.shared_checkout_staleness(work), (1, False, None))
 
     # Tests [@ANCHOR: run_linters:shared_checkout_staleness]
+    def test_a_plain_shared_directory_counts_only_the_commits_that_change_it(self):
+        # hams_shared as a plain directory of hams_open: a hams_open commit elsewhere does not make the tools stale
+        shared = os.path.join(self.origin, "hams_shared")
+        os.makedirs(shared)
+        for name, path in (("s1", "hams_shared/t"), ("o", "a"), ("s2", "hams_shared/t"), ("o2", "b")):
+            with open(os.path.join(self.origin, path), "w") as f:
+                f.write(name)
+            git(self.origin, "add", path)
+            git(self.origin, "commit", "-q", "-m", name)
+        git(self.clone, "pull", "-q", "origin", "main")
+        cloned = os.path.join(self.clone, "hams_shared")
+        git(self.clone, "reset", "-q", "--hard", "HEAD~1")
+        self.assertEqual(run_linters.shared_checkout_staleness(cloned), (0, True, None))
+        git(self.clone, "reset", "-q", "--hard", "HEAD~2")
+        self.assertEqual(run_linters.shared_checkout_staleness(cloned), (1, True, None))
+        self.assertEqual(run_linters.shared_checkout_staleness(self.clone), (3, True, None))
+
+    # Tests [@ANCHOR: run_linters:shared_checkout_staleness]
     def test_a_directory_without_origin_main_is_reported_not_guessed(self):
         bare = os.path.join(self.tmp.name, "plain")
         os.makedirs(bare)
