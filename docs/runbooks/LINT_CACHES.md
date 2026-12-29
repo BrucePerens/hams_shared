@@ -14,6 +14,10 @@ warm directory it is the crates of the checkout only.
 * **One directory per lint slot (2026-11-08).** A machine with several lint slots (`lint_slots` in `lint_machines.json`; the dev box has 4) keeps one directory per slot: slot 1 as above, slot K above 1 as
   `<repo>-<toolchain>-sK`, so runs side by side never wait for one another's exclusive lock on one directory nor build in the same one. `cargo_gb` is one budget for the whole tree (the 14-day unused rule
   applies per directory); at run start other directories go first, least recently used first, never one whose lock is held. `lint_remote.py caches` and `run_linters.py --lint-caches show` list them all.
+* **Full runs build on the disk (2026-12-28).** A run without `--changed`/`--only` (`devbox_tools/main_check.py`) keeps its
+  directories in `~/.cache/hams-lint-cargo`, one per repository whatever slot it gets, so they stay warm between runs. In RAM the
+  per-merge runs evicted them, every full run built cold and clippy was stopped at its time limit. The disk tree is bounded by
+  `cargo_gb` and `free_floor_gb` below. Two full runs at once wait for one another's lock.
 * **Incremental compilation is off** (`CARGO_INCREMENTAL=0`) for these builds. Measured on the old shared directory
   (`~/.cache/hams-cargo-target-lint`, 2026-11-03): **31 GB, of which `incremental/` 26 GB** (1,448 sessions, one per
   worktree path, never reused), dependencies 4 GB, build scripts 2.5 GB.
