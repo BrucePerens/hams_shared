@@ -3,6 +3,8 @@
 
 """Unit tests for worktree_hygiene.py against real temporary git repositories (a bare origin, a clone, real worktrees)."""
 
+import contextlib
+import io
 import json
 import os
 import subprocess
@@ -292,6 +294,17 @@ class WorktreeHygieneTest(unittest.TestCase):
         found = {p: why for p, _b, _c, why in wh.nested_worktrees(self.repo, holders_of=lambda p: [(7, "vim")] if p == held else [])}
         self.assertEqual(found, {free: None, dirty: "uncommitted changes", held: "in use by vim (pid 7)"})
         self.assertNotIn(clean, found)
+
+    def test_a_directory_of_a_checkout_already_swept_is_not_swept_again(self):
+        # hams_shared as a plain directory of hams_open: the timer still names ~/workspace/hams_open/hams_shared
+        inner = os.path.join(self.repo, "hams_shared")
+        os.makedirs(inner)
+        self.nested("n3")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(wh.main([self.repo, inner, "--no-fetch"]), 1)
+        self.assertEqual(out.getvalue().count("NESTED"), 1, out.getvalue())
+        self.assertIn("already done", out.getvalue())
 
     def test_the_main_run_exits_one_for_a_nested_worktree_and_zero_without(self):
         self.assertEqual(wh.main([self.repo, "--no-fetch"]), 0)
