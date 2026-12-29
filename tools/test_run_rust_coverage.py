@@ -353,7 +353,9 @@ class RealCargoLlvmCovAcceptanceTest(unittest.TestCase):
         # of this test used a debug build and a real run exceeded a 400s timeout without even
         # finishing -- this crate's own DSP-heavy tests (FFTs, real off-air signal decodes) run
         # meaningfully slower unoptimized. The manual spike this tool was designed against
-        # (--release, full suite) completed in ~20s, matching what's used here.
+        # (--release, full suite) completed in ~20s. --lib: the crate's integration tests have since
+        # grown to hours of CPU time under coverage (the lint step's 1800 s limit stopped this test on
+        # 2026-12-28); the library's own tests exercise the same real build, run and report.
         proc = subprocess.run(["which", "cargo-llvm-cov"], capture_output=True)
         if proc.returncode != 0:
             # Genuinely optional dev tool (confirmed live, 2026-09-12: `which cargo-llvm-cov`
@@ -369,6 +371,7 @@ class RealCargoLlvmCovAcceptanceTest(unittest.TestCase):
             argv = [
                 "run_rust_coverage.py",
                 HAM_DIGITAL_MODES,
+                "--lib",
                 "--repo-root",
                 REPO_ROOT,
                 "--output",
