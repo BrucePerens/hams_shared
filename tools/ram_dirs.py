@@ -83,7 +83,6 @@ USAGE_FILE = "hams-ram-usage.json"
 MIN_RAM_GB = 64.0
 UNMARKED_HOURS = 24.0
 TEST_TMP_STALE_HOURS = 12.0
-LINT_UNUSED_DAYS = 2
 EX_TEMPFAIL = 75
 # Exit code of a job that succeeded but left files in its private temporary directory while `HAMS_LEAK_CHECK=fail`.
 EX_LEAK = 70
@@ -234,18 +233,6 @@ def place(name, ssd_path, pol=None, environ=None, warn=_warn):
             return Placement(os.path.join(pol.root, name), True, f"{pol.root} has {free:.0f} GB free")
     warn(("fallback", reason), f"{reason}; using {ssd_path} on the disk instead of RAM.")
     return Placement(ssd_path, False, reason)
-
-
-# [@ANCHOR: ram_dirs:lint_cargo_base]
-def lint_cargo_base(environ=None, pol=None):
-    """`/dev/shm/hams-lint-cargo` when the lint Cargo caches may live in RAM, else None (the caller keeps
-    `<cache>/hams-lint-cargo`). None when `XDG_CACHE_HOME` is set (the caller chose a cache location, as the tests and the
-    remote runners do) or when `place` refuses RAM (with its warning). Does not create the directory."""
-    environ = os.environ if environ is None else environ
-    if environ.get("XDG_CACHE_HOME"):
-        return None
-    placed = place(LINT_CARGO_NAME, "", pol, environ)
-    return placed.path if placed.in_ram else None
 
 
 # [@ANCHOR: ram_dirs:under_ram_root]
@@ -512,8 +499,8 @@ def gc(pol=None, environ=None, say=None, now=time.time, remove=None, proc_root="
     start time) is not running; nothing in it was modified or read for `pol.idle_hours` (default 3; `pol.keep_hours`,
     default 6, when its job ran with `--keep`) by `newest_activity`; and no live process refers to it (`references`: its
     `CARGO_TARGET_DIR` or `TMPDIR`, working directory or open files). A directory whose job ended without `--keep` is removed at once,
-    still only when nothing refers to it. The lint Cargo cache (`hams-lint-cargo`) is exempt from age; when it is over its budget
-    `prune_lint_cache` trims it, least recently used first. Every removal is logged by `log_removal` and said on standard error,
+    still only when nothing refers to it. The lint Cargo directories an older version left in `hams-lint-cargo` are never touched here
+    (warm builds are not removed to make room; `lint_cache.adopt_ram_dir` moves each to the disk when it is next used). Every removal is logged by `log_removal` and said on standard error,
     with the name, size, idle time, owner and reason. A directory that cannot be removed is reported, not raised. Never raises."""
     pol = pol or policy(environ)
     say = say or (lambda text: print(f"ram_dirs: {text}", file=sys.stderr, flush=True))
@@ -555,11 +542,6 @@ def gc(pol=None, environ=None, say=None, now=time.time, remove=None, proc_root="
             log_removal(pol, name, size, idle, reason, now, owner)
         else:
             say(f"could not remove {full}; remove it with: sudo rm -rf {full}")
-    lint = os.path.join(pol.root, LINT_CARGO_NAME)
-    if not dry_run and os.path.isdir(lint) and not os.path.islink(lint):
-        for removed_name, size in prune_lint_cache(lint, pol=pol, say=say, remove=remove):
-            log_removal(pol, f"{LINT_CARGO_NAME}/{removed_name}", size, None, "over the lint cache budget, least recently used", now)
-            done.append((f"{LINT_CARGO_NAME}/{removed_name}", size, "over the lint cache budget"))
     return done
 
 
@@ -705,57 +687,6 @@ def _dir_in_use(path):
         return True
     finally:
         handle.close()
-
-
-def _last_used(path):
-    """When a lint Cargo directory was last used: the mtime of its `.last_used` stamp, else of the directory."""
-    for candidate in (os.path.join(path, ".last_used"), path):
-        try:
-            return os.stat(candidate).st_mtime
-        except OSError:
-            continue
-    return 0.0
-
-
-# [@ANCHOR: ram_dirs:prune_lint_cache]
-def prune_lint_cache(base, keep=None, pol=None, environ=None, say=None, remove=remove_tree):
-    """Keep the lint Cargo caches under `base` (in RAM) within `pol.lint_budget_gb` in total. Returns `[(name, bytes)]` removed.
-
-    Whole directories, least recently used first (`.last_used`), never `keep` (the directory about to be built in) and never one a
-    live run holds: each candidate's lock `<dir>.lock` is taken without waiting, so a directory with a build running in it is
-    skipped, and the removal happens while the lock is held. Stops when the total is within the budget or nothing unused is left
-    (the caller's own directory may still exceed it; the per-directory `cargo_gb` budget deals with that). Never raises."""
-    pol = pol or policy(environ)
-    say = say or (lambda text: print(f"ram_dirs: {text}", file=sys.stderr, flush=True))
-    removed = []
-    try:
-        names = [n for n in os.listdir(base) if os.path.isdir(os.path.join(base, n)) and not os.path.islink(os.path.join(base, n))]
-    except OSError:
-        return removed
-    sizes = {n: tree_bytes(os.path.join(base, n)) for n in names}
-    total = sum(sizes.values())
-    limit = pol.lint_budget_gb * GB
-    for name in sorted(names, key=lambda n: _last_used(os.path.join(base, n))):
-        if total <= limit:
-            break
-        full = os.path.join(base, name)
-        if keep and os.path.abspath(full) == os.path.abspath(keep):
-            continue
-        if _dir_in_use(full):
-            continue
-        try:
-            lock = open(full + ".lock", "a+")
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
-            continue
-        try:
-            if remove(full):
-                total -= sizes[name]
-                removed.append((name, sizes[name]))
-                say(f"lint cache: removed {name} ({sizes[name] / GB:.1f} GB, least recently used) to stay within the {pol.lint_budget_gb:g} GB RAM budget")
-        finally:
-            lock.close()
-    return removed
 
 
 # [@ANCHOR: ram_dirs:usage]

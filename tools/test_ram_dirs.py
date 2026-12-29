@@ -13,7 +13,6 @@ Tests [@ANCHOR: ram_dirs:place]
 Tests [@ANCHOR: ram_dirs:cargo_target_dir]
 Tests [@ANCHOR: ram_dirs:job_directories]
 Tests [@ANCHOR: ram_dirs:test_tmp_base]
-Tests [@ANCHOR: ram_dirs:lint_cargo_base]
 Tests [@ANCHOR: ram_dirs:claim]
 Tests [@ANCHOR: ram_dirs:owner_state]
 Tests [@ANCHOR: ram_dirs:sweep]
@@ -34,12 +33,10 @@ Tests [@ANCHOR: ram_dirs:stop_group]
 Tests [@ANCHOR: ram_dirs:status_lines]
 Tests [@ANCHOR: ram_dirs:main]
 Tests [@ANCHOR: ram_dirs:die_with_parent]
-Tests [@ANCHOR: ram_dirs:prune_lint_cache]
 Tests [@ANCHOR: ram_dirs:usage]
 Tests [@ANCHOR: ram_dirs:write_usage]
 """
 
-import fcntl
 import json
 import os
 import io
@@ -292,15 +289,6 @@ class TestTmpBaseTest(RamTestCase):
         with self.free(2), mock.patch("sys.stderr"):
             self.assertIsNone(ram_dirs.test_tmp_base(self.environ))
 
-    # Tests [@ANCHOR: ram_dirs:lint_cargo_base]
-    def test_lint_base_only_without_an_explicit_cache_location(self):
-        environ = {k: v for k, v in self.environ.items() if k != "XDG_CACHE_HOME"}
-        with self.free(50):
-            self.assertEqual(ram_dirs.lint_cargo_base(environ), os.path.join(self.root, "hams-lint-cargo"))
-            self.assertIsNone(ram_dirs.lint_cargo_base(self.environ))
-        with self.free(1), mock.patch("sys.stderr"):
-            self.assertIsNone(ram_dirs.lint_cargo_base(environ))
-
 
 class OwnerTest(RamTestCase):
     def finished_child_pid(self):
@@ -449,36 +437,6 @@ class LintBudgetTest(RamTestCase):
 
     def pol(self, budget_bytes):
         return ram_dirs.RamPolicy(root=self.root, require_tmpfs=False, lint_budget_gb=budget_bytes / ram_dirs.GB)
-
-    # Tests [@ANCHOR: ram_dirs:prune_lint_cache]
-    def test_oldest_unused_directories_go_first_until_the_total_fits(self):
-        old = self.make("old", 1000, 5)
-        mid = self.make("mid", 1000, 3)
-        new = self.make("new", 1000, 1)
-        said = []
-        removed = ram_dirs.prune_lint_cache(os.path.join(self.root, "hams-lint-cargo"), pol=self.pol(2500), say=said.append)
-        self.assertEqual([name for name, _ in removed], ["old"])
-        self.assertFalse(os.path.exists(old))
-        self.assertTrue(os.path.exists(mid) and os.path.exists(new))
-        self.assertIn("RAM budget", said[0])
-
-    # Tests [@ANCHOR: ram_dirs:prune_lint_cache]
-    def test_a_directory_a_live_run_holds_and_the_one_about_to_be_built_are_never_removed(self):
-        busy = self.make("busy", 1000, 9)
-        keep = self.make("keep", 1000, 8)
-        idle = self.make("idle", 1000, 1)
-        with open(busy + ".lock", "a+") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
-            removed = ram_dirs.prune_lint_cache(os.path.join(self.root, "hams-lint-cargo"), keep=keep, pol=self.pol(1), say=lambda t: None)
-        self.assertEqual([name for name, _ in removed], ["idle"])
-        self.assertTrue(os.path.exists(busy) and os.path.exists(keep))
-        self.assertFalse(os.path.exists(idle))
-
-    # Tests [@ANCHOR: ram_dirs:prune_lint_cache]
-    def test_within_the_budget_nothing_is_removed_and_a_missing_base_is_fine(self):
-        self.make("a", 1000, 9)
-        self.assertEqual(ram_dirs.prune_lint_cache(os.path.join(self.root, "hams-lint-cargo"), pol=self.pol(10 ** 6), say=lambda t: None), [])
-        self.assertEqual(ram_dirs.prune_lint_cache(os.path.join(self.root, "none"), pol=self.pol(1)), [])
 
     # Tests [@ANCHOR: ram_dirs:usage]
     # Tests [@ANCHOR: ram_dirs:write_usage]
@@ -977,18 +935,19 @@ class GarbageCollectionTest(RamTestCase):
         self.assertEqual((longer.idle_hours, longer.keep_hours), (9.0, 6.0))
 
     # Tests [@ANCHOR: ram_dirs:gc]
-    def test_gc_trims_the_lint_cache_when_it_is_over_its_budget_oldest_first_and_logs_it(self):
+    def test_gc_never_trims_the_lint_cache_even_far_over_the_old_budget(self):
         pol = dataclasses.replace(ram_dirs.policy(self.environ), lint_budget_gb=0.000004)  # 4 KB
         base = os.path.join(self.root, ram_dirs.LINT_CARGO_NAME)
-        for name, age in (("old", 5), ("new", 1)):
+        for name, age in (("old", 500), ("new", 1)):
             os.makedirs(os.path.join(base, name))
             open(os.path.join(base, name, "blob"), "w").write("z" * 3000)
             past = time.time() - age * 3600
             os.utime(os.path.join(base, name), (past, past))
         done = ram_dirs.gc(pol, say=lambda text: None, proc_root=self.fake_proc())
-        self.assertEqual([name for name, _s, _r in done], [f"{ram_dirs.LINT_CARGO_NAME}/old"])
-        self.assertTrue(os.path.isdir(os.path.join(base, "new")))
-        self.assertIn("lint cache budget", open(ram_dirs.gc_log_path(pol)).read())
+        self.assertEqual(done, [])
+        self.assertTrue(os.path.isdir(os.path.join(base, "old")) and os.path.isdir(os.path.join(base, "new")))
+        log = ram_dirs.gc_log_path(pol)
+        self.assertFalse(os.path.exists(log) and ram_dirs.LINT_CARGO_NAME in open(log).read())
 
     # Tests [@ANCHOR: ram_dirs:sweep]
     def test_sweep_leaves_a_dead_kept_job_to_gc_and_logs_what_it_removes(self):

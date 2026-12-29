@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Tests for lint_cache: the cargo target budget (LRU pruning by unit, free-space floor, fail-safe clear), the
+"""Tests for lint_cache: the cargo target budget (LRU pruning by unit within one directory's cap, a free-space floor that only
+warns and keeps a new directory from being made, no eviction of warm directories), the
 locking, the managed-directory rule and the per-file result cache (a changed file never reads an old entry)."""
 
 import json
@@ -41,8 +42,12 @@ def locked_free(path):
         return held
 
 
+CURRENT = "1.96.0-fa990aef"  # a toolchain_id; the managed directories' names hold one
+OTHER = "1.95.0-0badc0de"
+
+
 class RamCargoBaseTest(unittest.TestCase):
-    """The lint Cargo caches live in RAM (`ram_dirs`) when it has room and no cache location was chosen."""
+    """The lint Cargo caches live on the disk, never in RAM (2026-12-29); a directory an older version left in RAM is moved to the disk."""
 
     def setUp(self):
         import ram_dirs
@@ -52,17 +57,19 @@ class RamCargoBaseTest(unittest.TestCase):
         self.addCleanup(self._tmp.cleanup)
         self.root = os.path.join(self._tmp.name, "shm")
         os.makedirs(self.root)
-        self.environ = {"HAMS_RAM_ROOT": self.root, "HAMS_RAM_DIRS": "1", "HOME": self._tmp.name}
+        self.environ = {"HAMS_RAM_ROOT": self.root, "HAMS_RAM_DIRS": "1", "HOME": self._tmp.name, "HAMS_LINT_FREE_FLOOR_GB": "0"}
+        self.disk = os.path.join(self._tmp.name, "disk", "hams-lint-cargo")  # the disk base of the adopt_ram_dir tests
 
     # Tests [@ANCHOR: lint_cache:cargo_base]
     # Tests [@ANCHOR: lint_cache:disk_cargo_base]
-    def test_ram_with_room_the_disk_without_and_the_disk_when_a_cache_location_is_named(self):
-        with unittest.mock.patch.object(self.ram_dirs, "free_gb", return_value=50):
-            self.assertEqual(lint_cache.cargo_base(self.environ), os.path.join(self.root, "hams-lint-cargo"))
+    def test_the_cargo_base_is_on_the_disk_even_when_ram_has_room(self):
+        with unittest.mock.patch.object(self.ram_dirs, "free_gb", return_value=500):
+            base = lint_cache.cargo_base(self.environ)
+            self.assertEqual(base, lint_cache.disk_cargo_base(self.environ))
+            self.assertFalse(lint_cache.in_ram(base, self.environ))
+            self.assertFalse(base.startswith(self.root + os.sep))
             named = dict(self.environ, XDG_CACHE_HOME=os.path.join(self._tmp.name, "c"))
             self.assertEqual(lint_cache.cargo_base(named), os.path.join(self._tmp.name, "c", "hams-lint-cargo"))
-        with unittest.mock.patch.object(self.ram_dirs, "free_gb", return_value=3), unittest.mock.patch("sys.stderr"):
-            self.assertEqual(lint_cache.cargo_base(self.environ), lint_cache.disk_cargo_base(self.environ))
         self.assertTrue(lint_cache.disk_cargo_base(self.environ).endswith(os.path.join(".cache", "hams-lint-cargo")) or
                         "hams-lint-cargo" in lint_cache.disk_cargo_base(self.environ))
 
@@ -79,59 +86,129 @@ class RamCargoBaseTest(unittest.TestCase):
         self.assertTrue(lint_cache.in_ram(os.path.join(self.root, "hams-lint-cargo", "a"), self.environ))
         self.assertFalse(lint_cache.in_ram(os.path.join(self._tmp.name, "a"), self.environ))
 
-    # Tests [@ANCHOR: lint_cache:cargo_base]
-    def test_a_ram_directory_keeps_the_ram_free_space_minimum_not_the_disk_floor(self):
-        target = os.path.join(self.root, "hams-lint-cargo", "repo-1.0-abcd1234")
+    # Tests [@ANCHOR: lint_cache:prepare_cargo_target]
+    def test_the_disk_floor_applies_and_a_disk_under_it_only_warns(self):
+        target = os.path.join(self.disk, f"repo-{CURRENT}")
+        make_unit(os.path.join(target, "debug"), "a", "0123456789abcdef", 1000, 10)
         environ = dict(self.environ, HAMS_RAM_MIN_FREE_GB="20", HAMS_LINT_FREE_FLOOR_GB="30")
         with unittest.mock.patch.object(lint_cache, "free_bytes", return_value=25 * lint_cache.GB):
             lines = lint_cache.prepare_cargo_target(target, environ)
-        self.assertTrue(any("(floor 20 GB)" in line for line in lines), lines)
-        self.assertFalse(any("pruned" in line or "cleared" in line for line in lines), lines)
+        self.assertTrue(any("(floor 30 GB)" in line for line in lines), lines)
+        self.assertTrue(any("WARNING" in line and "free-space floor" in line for line in lines), lines)
+        self.assertFalse(any("pruned" in line or "cleared" in line or "lint cache: removed" in line for line in lines), lines)
+        self.assertGreater(lint_cache.dir_bytes(target), 1000)
 
     # Tests [@ANCHOR: lint_cache:named_cargo_session]
-    def test_in_ram_a_named_session_is_one_directory_for_every_slot_and_says_how_full_the_ram_cache_is(self):
-        environ = dict(self.environ, HAMS_LINT_SLOT="3", HAMS_RAM_LINT_GB="9")
+    def test_a_named_session_in_slot_3_has_its_own_directory_on_the_disk(self):
+        environ = dict(self.environ, HAMS_LINT_SLOT="3", XDG_CACHE_HOME=os.path.join(self._tmp.name, "disk"))
         lines = []
         with unittest.mock.patch.object(self.ram_dirs, "free_gb", return_value=50), unittest.mock.patch.object(lint_cache, "toolchain_id", return_value="t1"):
             with lint_cache.named_cargo_session("relay-export-test", environ, log=lines.append) as target:
                 pass
-        self.assertEqual(target, os.path.join(self.root, "hams-lint-cargo", "relay-export-test-t1"))
-        self.assertTrue(any("RAM cache" in line and "of 9 GB budget" in line for line in lines), lines)
-        self.assertTrue(os.path.exists(os.path.join(self.root, "hams-ram-usage.json")))
+        self.assertEqual(target, os.path.join(self.disk, "relay-export-test-t1-s3"))
+        self.assertFalse(any("RAM cache" in line for line in lines), lines)
+        self.assertFalse(os.path.exists(os.path.join(self.root, "hams-lint-cargo")))
 
-    # Tests [@ANCHOR: lint_cache:cargo_base]
-    def test_a_lint_build_in_ram_first_removes_the_directories_of_dead_jobs(self):
+    # Tests [@ANCHOR: lint_cache:prepare_cargo_target]
+    def test_preparing_a_lint_build_leaves_the_ram_root_to_ram_dirs(self):
         finished = subprocess.Popen([sys.executable, "-c", "pass"])
         finished.wait()
         dead = self.ram_dirs.claim(os.path.join(self.root, "hams-cargo-target-crashed"), pid=finished.pid)
-        target = os.path.join(self.root, "hams-lint-cargo", "repo-1.0-abcd1234")
+        target = os.path.join(self.disk, f"repo-{CURRENT}")
         lines = []
         lint_cache.prepare_cargo_target(target, self.environ, log=lines.append)
-        self.assertFalse(os.path.exists(dead))
-        self.assertTrue(any("lint cache: removed" in line and "its job is gone" in line for line in lines), lines)
+        self.assertTrue(os.path.exists(dead), "ram_dirs.gc removes a dead job's directory, not the lint cache")
+        self.assertFalse(os.path.exists(os.path.join(self.root, "hams-ram-usage.json")))
+        self.assertFalse(any("RAM" in line for line in lines), lines)
 
-    # Tests [@ANCHOR: lint_cache:cargo_base]
-    def test_a_ram_directory_unused_for_two_days_is_dropped_and_no_legacy_directory_is_adopted(self):
-        base = os.path.join(self.root, "hams-lint-cargo")
-        target = os.path.join(base, "repo-1.0-abcd1234")
-        stale = os.path.join(base, "repo-0.9-old")
-        for path in (target, stale):
+    # Tests [@ANCHOR: lint_cache:prepare_cargo_target]
+    def test_only_another_toolchains_directory_goes_by_age(self):
+        target = os.path.join(self.disk, f"repo-{CURRENT}")
+        same = os.path.join(self.disk, f"other-{CURRENT}-s2")
+        stale = os.path.join(self.disk, f"repo-{OTHER}")
+        layer = os.path.join(self.disk, "warm-relayabc-0001")
+        for path in (target, same, stale, layer):
             os.makedirs(path)
-        three_days = time.time() - 3 * 86400
-        os.utime(stale, (three_days, three_days))
-        lines = lint_cache.prepare_cargo_target(target, self.environ)
+        long_ago = time.time() - 100 * 86400
+        for path in (same, stale, layer):
+            os.utime(path, (long_ago, long_ago))
+        with unittest.mock.patch.object(lint_cache, "toolchain_id", return_value=CURRENT):
+            lines = lint_cache.prepare_cargo_target(target, self.environ)
         self.assertFalse(os.path.exists(stale), lines)
-        self.assertTrue(any("unused for 2 days" in line for line in lines), lines)
-        legacy = os.path.join(self._tmp.name, ".cache", "hams-cargo-target-lint")
-        os.makedirs(legacy)
-        environ = dict(self.environ, HAMS_LINT_CARGO_MANAGED=target, CARGO_TARGET_DIR=target, HAMS_LINT_CARGO_REPO="")
-        with lint_cache.cargo_session(environ) as session:
-            self.assertEqual(session, target)
-        self.assertTrue(os.path.isdir(legacy), "a 31 GB legacy directory must not be renamed into RAM")
+        self.assertTrue(any(f"removed repo-{OTHER} (another toolchain's" in line for line in lines), lines)
+        self.assertTrue(os.path.isdir(same) and os.path.isdir(layer), "a warm directory of the current toolchain or a warm_build layer stays")
+
+    def adopt(self, target, environ=None):
+        said = []
+        return lint_cache.adopt_ram_dir(target, self.environ if environ is None else environ, said.append), said
+
+    def ram_build(self, name):
+        old = os.path.join(self.root, "hams-lint-cargo", name)
+        make_unit(os.path.join(old, "debug"), "a", "0123456789abcdef", 1000, 10)
+        return old
+
+    # Tests [@ANCHOR: lint_cache:adopt_ram_dir]
+    def test_a_warm_ram_directory_moves_to_an_empty_disk_target(self):
+        name = f"repo-{CURRENT}"
+        old = self.ram_build(name)
+        target = os.path.join(self.disk, name)
+        os.makedirs(target)
+        open(os.path.join(target, ".last_used"), "w").close()  # a stamp alone is no build
+        moved, said = self.adopt(target)
+        self.assertTrue(moved, said)
+        self.assertFalse(os.path.exists(old))
+        self.assertTrue(os.path.isfile(os.path.join(target, "debug", "deps", "liba-0123456789abcdef.rlib")))
+        self.assertFalse(os.path.exists(target + ".from-ram"))
+        self.assertTrue(any("moved the warm build" in line for line in said), said)
+        self.assertEqual(self.adopt(target)[0], False)  # nothing left in RAM
+
+    # Tests [@ANCHOR: lint_cache:adopt_ram_dir]
+    def test_a_ram_directory_whose_lock_is_held_stays_where_it_is(self):
+        name = f"repo-{CURRENT}"
+        old = self.ram_build(name)
+        target = os.path.join(self.disk, name)
+        os.makedirs(target)
+        with lint_cache.locked(old, wait=False) as held:  # a check still builds in it
+            self.assertTrue(held)
+            self.assertEqual(self.adopt(target)[0], False)
+        self.assertTrue(os.path.isfile(os.path.join(old, "debug", "deps", "liba-0123456789abcdef.rlib")))
+        self.assertEqual(os.listdir(target), [])
+        self.assertTrue(self.adopt(target)[0])  # the next run moves it
+
+    # Tests [@ANCHOR: lint_cache:adopt_ram_dir]
+    def test_a_disk_target_that_holds_a_build_is_never_replaced(self):
+        name = f"repo-{CURRENT}"
+        old = self.ram_build(name)
+        target = os.path.join(self.disk, name)
+        mine = make_unit(os.path.join(target, "debug"), "b", "fedcba9876543210", 500, 10)
+        self.assertEqual(self.adopt(target)[0], False)
+        self.assertTrue(all(os.path.exists(p) for p in mine))
+        self.assertTrue(os.path.isdir(old))
+        self.assertFalse(os.path.exists(os.path.join(target, "debug", "deps", "liba-0123456789abcdef.rlib")))
+
+    # Tests [@ANCHOR: lint_cache:adopt_ram_dir]
+    def test_a_named_cache_location_never_adopts_from_ram(self):
+        name = f"repo-{CURRENT}"
+        old = self.ram_build(name)
+        target = os.path.join(self.disk, name)
+        os.makedirs(target)
+        self.assertEqual(self.adopt(target, dict(self.environ, XDG_CACHE_HOME=os.path.dirname(self.disk)))[0], False)
+        self.assertTrue(os.path.isdir(old))
+
+    # Tests [@ANCHOR: lint_cache:adopt_ram_dir]
+    # Tests [@ANCHOR: lint_cache:prepare_cargo_target]
+    def test_preparing_a_new_disk_directory_adopts_its_ram_predecessor(self):
+        name = f"repo-{CURRENT}"
+        old = self.ram_build(name)
+        target = os.path.join(self.disk, name)
+        lines = lint_cache.prepare_cargo_target(target, self.environ)
+        self.assertFalse(os.path.exists(old), lines)
+        self.assertTrue(os.path.isfile(os.path.join(target, "debug", "deps", "liba-0123456789abcdef.rlib")))
+        self.assertTrue(os.path.exists(os.path.join(target, ".last_used")))
 
 
-class TreeBudgetTest(unittest.TestCase):
-    """cargo_gb covers the whole hams-lint-cargo tree: other directories go first, least recently used first, never a locked one."""
+class NoEvictionTest(unittest.TestCase):
+    """Nothing removes a warm directory to make room (2026-12-29): `cargo_gb` caps each directory alone, a full disk only warns."""
 
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
@@ -141,6 +218,9 @@ class TreeBudgetTest(unittest.TestCase):
         patcher = unittest.mock.patch.object(lint_cache, "free_bytes", lambda _path: self.free)
         patcher.start()
         self.addCleanup(patcher.stop)
+        toolchain = unittest.mock.patch.object(lint_cache, "toolchain_id", return_value=CURRENT)
+        toolchain.start()
+        self.addCleanup(toolchain.stop)
 
     def make(self, name, size, age):
         path = os.path.join(self.base, name)
@@ -157,49 +237,50 @@ class TreeBudgetTest(unittest.TestCase):
         budget = {"cargo_gb": budget_bytes / lint_cache.GB, "free_floor_gb": floor_bytes / lint_cache.GB, "results_mb": 1}
         return lint_cache.prepare_cargo_target(own, budget=budget, environ={})
 
-    def test_removes_least_recently_used_other_directories_first(self):
-        own = self.make("own", 1000, 0)
-        old = self.make("old", 3000, 5000)
-        mid = self.make("mid", 3000, 3000)
-        new = self.make("new", 3000, 10)
-        self.prepare(own, 8000)  # 10 kB in the tree: old goes (7 kB), then it fits
-        self.assertFalse(os.path.exists(old))
-        self.assertTrue(all(os.path.exists(p) for p in (mid, new, own)))
+    # Tests [@ANCHOR: lint_cache:prepare_cargo_target]
+    def test_a_tree_over_the_budget_loses_no_directory(self):
+        own = self.make(f"own-{CURRENT}", 1000, 0)
+        others = [self.make(f"{name}-{CURRENT}", 3000, age) for name, age in (("old", 5000), ("mid", 3000), ("new", 10))]
+        lines = self.prepare(own, 4000)  # 10 kB in the tree against 4 kB: each directory is under its own cap
+        self.assertTrue(all(os.path.exists(p) for p in others + [own]), lines)
+        self.assertFalse(any("lint cache: removed" in line or "pruned" in line for line in lines), lines)
 
-    def test_floor_alone_removes_others(self):
-        own = self.make("own", 1000, 0)
-        old = self.make("old", 3000, 5000)
-        new = self.make("new", 3000, 10)
+    # Tests [@ANCHOR: lint_cache:prepare_cargo_target]
+    def test_a_disk_under_the_floor_loses_no_directory_and_says_so(self):
+        own = self.make(f"own-{CURRENT}", 1000, 0)
+        old = self.make(f"old-{CURRENT}", 3000, 50 * 86400)
         self.free = 100
-        self.prepare(own, 10 ** 6, floor_bytes=2000)  # under the floor: old frees 3 kB, enough
-        self.assertFalse(os.path.exists(old))
-        self.assertTrue(os.path.exists(new))
+        lines = self.prepare(own, 10 ** 6, floor_bytes=2000)
+        self.assertTrue(os.path.exists(old))
+        self.assertEqual(lint_cache.dir_bytes(own), 1000)
+        self.assertTrue(any(line.startswith("lint cache: WARNING: the disk is under its free-space floor") for line in lines), lines)
 
-    def test_locked_directory_is_never_removed(self):
-        own = self.make("own", 1000, 0)
-        busy = self.make("busy", 3000, 9000)  # the oldest, but a build holds it
-        old = self.make("old", 3000, 5000)
+    # Tests [@ANCHOR: lint_cache:prepare_cargo_target]
+    def test_a_locked_directory_of_another_toolchain_is_not_removed_by_age(self):
+        own = self.make(f"own-{CURRENT}", 1000, 0)
+        busy = self.make(f"busy-{OTHER}", 3000, 30 * 86400)  # old enough to go, but a build holds it
+        old = self.make(f"old-{OTHER}", 3000, 30 * 86400)
         with lint_cache.locked(busy, wait=False) as held:
             self.assertTrue(held)
-            self.prepare(own, 5000)
+            self.prepare(own, 10 ** 6)
         self.assertTrue(os.path.exists(busy))
         self.assertFalse(os.path.exists(old))
 
-    def test_own_directory_survives_when_others_suffice(self):
-        own = self.make("own", 1000, 100000)  # the very oldest, still the run's own
-        old = self.make("old", 3000, 5000)
-        self.make("new", 3000, 10)
-        self.prepare(own, 5000)
-        self.assertFalse(os.path.exists(old))
-        self.assertEqual(lint_cache.dir_bytes(own), 1000)
-
-    def test_own_directory_is_pruned_to_what_the_locked_others_leave(self):
-        own = self.make("own", 4000, 0)
-        busy = self.make("busy", 3000, 9000)
-        with lint_cache.locked(busy, wait=False):
-            lines = self.prepare(own, 5000)  # 2 kB left for the own directory; nothing prunable in it: cleared
+    # Tests [@ANCHOR: lint_cache:prepare_cargo_target]
+    def test_the_own_directory_is_capped_alone_whatever_the_others_hold(self):
+        own = self.make(f"own-{CURRENT}", 4000, 0)
+        busy = self.make(f"busy-{CURRENT}", 3000, 9000)
+        lines = self.prepare(own, 5000)  # own 4 kB under its 5 kB cap: the 3 kB beside it take nothing from it
         self.assertTrue(os.path.exists(busy))
-        self.assertTrue(any("cleared the directory" in line for line in lines))
+        self.assertEqual(lint_cache.dir_bytes(own), 4000)
+        self.assertFalse(any("pruned" in line for line in lines), lines)
+
+    # Tests [@ANCHOR: lint_cache:prepare_cargo_target]
+    def test_the_own_directory_over_its_cap_is_never_cleared(self):
+        own = self.make(f"own-{CURRENT}", 4000, 0)  # 4 kB that are no build unit: pruning cannot take them
+        lines = self.prepare(own, 2000)
+        self.assertFalse(any("cleared" in line for line in lines), lines)
+        self.assertEqual(lint_cache.dir_bytes(own), 4000)
 
 
 class CargoBudgetTest(unittest.TestCase):
@@ -234,32 +315,52 @@ class CargoBudgetTest(unittest.TestCase):
         self.assertFalse(os.path.exists(unit[4]))
         self.assertTrue(os.path.exists(unit[0]))
 
-    def test_prepare_clears_when_pruning_cannot_reach_the_budget(self):
+    # Tests [@ANCHOR: lint_cache:prepare_cargo_target]
+    def test_prepare_prunes_units_but_never_clears_when_pruning_cannot_reach_the_cap(self):
         make_unit(self.profile, "a", "eeeeeeeeeeeeeeee", 5000, 10)
-        with open(os.path.join(self.target, "debug", "deps", "unhashed-blob"), "wb") as handle:
+        blob = os.path.join(self.target, "debug", "deps", "unhashed-blob")
+        with open(blob, "wb") as handle:
             handle.write(b"z" * 7000)  # not a unit: pruning cannot remove it
         budget = {"cargo_gb": 6000 / lint_cache.GB, "free_floor_gb": 0, "results_mb": 1}
         lines = lint_cache.prepare_cargo_target(self.target, budget=budget, environ={})
-        self.assertTrue(any("cleared the directory" in line for line in lines))
-        self.assertEqual(lint_cache.dir_bytes(self.target), 0)
+        self.assertTrue(any("pruned 1 unit(s)" in line for line in lines), lines)
+        self.assertFalse(any("cleared" in line for line in lines), lines)
+        self.assertTrue(os.path.isfile(blob))
 
-    def test_free_space_floor_forces_a_prune(self):
-        make_unit(self.profile, "a", "ffffffffffffffff", 1000, 10)
+    # Tests [@ANCHOR: lint_cache:prepare_cargo_target]
+    def test_free_space_floor_only_warns_and_prunes_nothing(self):
+        unit = make_unit(self.profile, "a", "ffffffffffffffff", 1000, 10)
         budget = {"cargo_gb": 1, "free_floor_gb": 10 ** 9, "results_mb": 1}  # no machine has an exabyte free
         lines = lint_cache.prepare_cargo_target(self.target, budget=budget, environ={})
-        self.assertTrue(any("pruned" in line for line in lines))
-        self.assertTrue(os.path.isdir(self.target))  # fail safe: the build can still start (cold)
+        self.assertFalse(any("pruned" in line for line in lines), lines)
+        self.assertTrue(any("WARNING" in line for line in lines), lines)
+        self.assertTrue(all(os.path.exists(p) for p in unit))
 
-    def test_unused_directories_are_dropped_but_not_the_current_one(self):
+    def test_only_unused_directories_of_another_toolchain_are_dropped(self):
         base = os.path.dirname(self.target)
-        stale = os.path.join(base, "repo-0.9-old")
-        os.makedirs(stale)
-        os.makedirs(self.target)
+        stale = os.path.join(base, "repo-1.0.0-0badc0de")
+        same = os.path.join(base, "other-1.1.0-abcd1234-s2")
+        layer = os.path.join(base, "warm-relay0123-0001")
+        fresh = os.path.join(base, "fresh-1.0.0-0badc0de")
+        for path in (stale, same, layer, fresh, self.target):
+            os.makedirs(path)
         long_ago = time.time() - 30 * 86400
-        os.utime(stale, (long_ago, long_ago))
-        os.utime(self.target, (long_ago, long_ago))
-        self.assertEqual(lint_cache.drop_unused_dirs(base, keep=self.target), ["repo-0.9-old"])
-        self.assertTrue(os.path.isdir(self.target))
+        for path in (stale, same, layer, self.target):
+            os.utime(path, (long_ago, long_ago))
+        self.assertEqual(lint_cache.drop_unused_dirs(base, keep=self.target, current="1.1.0-abcd1234"), ["repo-1.0.0-0badc0de"])
+        self.assertTrue(all(os.path.isdir(p) for p in (self.target, same, layer, fresh)))
+        self.assertEqual(lint_cache.drop_unused_dirs(base, keep=None), [], "without the current toolchain nothing goes")
+
+    def test_a_nightly_or_beta_toolchain_in_a_name_is_recognised(self):
+        base = os.path.dirname(self.target)
+        names = ["repo-1.85.0-nightly-0123abcd", "relay-structural-1.86.0-beta.3-89abcdef-s2", "repo-1.98.1-0badc0de-s3"]
+        for name in names:
+            os.makedirs(os.path.join(base, name))
+            long_ago = time.time() - 30 * 86400
+            os.utime(os.path.join(base, name), (long_ago, long_ago))
+        self.assertEqual(lint_cache.drop_unused_dirs(base, keep=None, current="1.85.0-nightly-0123abcd"),
+                         sorted(names[1:]))
+        self.assertTrue(os.path.isdir(os.path.join(base, names[0])))
 
     def test_prune_waits_for_a_live_build(self):
         os.makedirs(self.target)
@@ -279,7 +380,7 @@ class CargoBudgetTest(unittest.TestCase):
         cache = self._tmp.name
         shipped = os.path.join(cache, "hams-lint-cargo", "hams_open-1.98.1-deadbeef")  # named by the dispatcher's toolchain
         environ = {"XDG_CACHE_HOME": cache, "CARGO_TARGET_DIR": shipped, "HAMS_LINT_CARGO_MANAGED": shipped,
-                   "HAMS_LINT_CARGO_REPO": "hams_open"}
+                   "HAMS_LINT_CARGO_REPO": "hams_open", "HAMS_LINT_FREE_FLOOR_GB": "0"}
         with lint_cache.cargo_session(environ) as target:
             self.assertEqual(target, lint_cache.cargo_target_dir("hams_open", environ))
             self.assertTrue(os.path.isdir(target))
@@ -293,7 +394,7 @@ class CargoBudgetTest(unittest.TestCase):
 
     # Tests [@ANCHOR: lint_cache:named_cargo_session]
     def test_a_full_run_session_has_its_own_directory_and_lock_so_it_never_waits_behind_a_merge_pr_batch_lint(self):
-        base = {"XDG_CACHE_HOME": self._tmp.name}
+        base = {"XDG_CACHE_HOME": self._tmp.name, "HAMS_LINT_FREE_FLOOR_GB": "0"}
         with lint_cache.named_cargo_session("relay-export-test", base) as shared:  # a merge_pr batch lint holds the shared lock
             with lint_cache.named_cargo_session("relay-export-test", dict(base, HAMS_LINT_FULL_RUN="1")) as own:
                 self.assertNotEqual(own, shared)
@@ -302,7 +403,7 @@ class CargoBudgetTest(unittest.TestCase):
 
     # Tests [@ANCHOR: lint_cache:named_cargo_session]
     def test_a_named_session_gives_up_when_the_lock_stays_busy(self):
-        base = {"XDG_CACHE_HOME": self._tmp.name}
+        base = {"XDG_CACHE_HOME": self._tmp.name, "HAMS_LINT_FREE_FLOOR_GB": "0"}
         with lint_cache.named_cargo_session("relay-structural", base):
             with self.assertRaises(lint_cache.LockTimeout):
                 with lint_cache.named_cargo_session("relay-structural", dict(base, HAMS_LINT_CARGO_LOCK_WAIT="0.1")):
@@ -313,7 +414,7 @@ class CargoBudgetTest(unittest.TestCase):
     # Tests [@ANCHOR: lint_cache:named_cargo_session]
     def test_named_session_directory_is_under_the_budgeted_cargo_base(self):
         cache = self._tmp.name
-        environ = {"XDG_CACHE_HOME": cache}
+        environ = {"XDG_CACHE_HOME": cache, "HAMS_LINT_FREE_FLOOR_GB": "0"}
         with lint_cache.named_cargo_session("relay-export-test", environ) as target:
             self.assertEqual(target, lint_cache.cargo_target_dir("relay-export-test", environ))
             self.assertEqual(os.path.dirname(target), lint_cache.cargo_base(environ))
@@ -323,7 +424,7 @@ class CargoBudgetTest(unittest.TestCase):
         self.assertTrue(any("relay-export-test" in line for line in lint_cache.show_lines(environ)))
 
     # Tests [@ANCHOR: lint_cache:named_cargo_session]
-    def test_named_session_prunes_before_use_and_clears_when_pruning_is_not_enough(self):
+    def test_named_session_prunes_before_use_and_never_clears(self):
         cache = self._tmp.name
         base = {"XDG_CACHE_HOME": cache, "HAMS_LINT_CARGO_GB": str(9000 / lint_cache.GB), "HAMS_LINT_FREE_FLOOR_GB": "0"}
         target = lint_cache.cargo_target_dir("relay-export-test", base)
@@ -334,16 +435,20 @@ class CargoBudgetTest(unittest.TestCase):
         with lint_cache.named_cargo_session("relay-export-test", base):
             self.assertFalse(any(os.path.exists(p) for p in old))  # least recently used went first
             self.assertTrue(all(os.path.exists(p) for p in new))
+        blob = os.path.join(profile, "deps", "unhashed-blob")
+        with open(blob, "wb") as handle:
+            handle.write(b"z" * 100)  # not a unit
         tiny = {**base, "HAMS_LINT_CARGO_GB": "0"}
-        with lint_cache.named_cargo_session("relay-export-test", tiny) as cleared:
-            self.assertEqual(cleared, target)
-            self.assertEqual(lint_cache.dir_bytes(cleared), 0)  # cleared, not failed
+        with lint_cache.named_cargo_session("relay-export-test", tiny) as kept:
+            self.assertEqual(kept, target)
+            self.assertFalse(any(os.path.exists(p) for p in new))  # every unit pruned at a cap of 0
+            self.assertTrue(os.path.isfile(blob))  # the directory itself is not cleared
 
     # Tests [@ANCHOR: lint_cache:named_cargo_session]
     # Tests [@ANCHOR: lint_cache:cargo_session]
     def test_a_failing_flock_stops_the_session_instead_of_pruning_under_a_live_build(self):
         from unittest import mock
-        env = {"XDG_CACHE_HOME": self._tmp.name}
+        env = {"XDG_CACHE_HOME": self._tmp.name, "HAMS_LINT_FREE_FLOOR_GB": "0"}
         with mock.patch.object(lint_cache.fcntl, "flock", side_effect=OSError("no locks")):
             with self.assertRaisesRegex(RuntimeError, "could not lock"):
                 with lint_cache.named_cargo_session("relay-export-test", env):
@@ -367,9 +472,45 @@ class CargoBudgetTest(unittest.TestCase):
 
     # Tests [@ANCHOR: lint_cache:named_cargo_session]
     def test_named_session_name_is_part_of_the_directory(self):
-        environ = {"XDG_CACHE_HOME": self._tmp.name}
+        environ = {"XDG_CACHE_HOME": self._tmp.name, "HAMS_LINT_FREE_FLOOR_GB": "0"}
         with lint_cache.named_cargo_session("other-test-build", environ) as target:
             self.assertTrue(os.path.basename(target).startswith("other-test-build-"))
+
+    # Tests [@ANCHOR: lint_cache:floor_refuses]
+    # Tests [@ANCHOR: lint_cache:named_cargo_session]
+    def test_under_the_floor_a_new_directory_goes_without_and_an_existing_one_is_used(self):
+        environ = {"XDG_CACHE_HOME": self._tmp.name, "HAMS_LINT_FREE_FLOOR_GB": "30"}
+        target = lint_cache.cargo_target_dir("relay-export-test", environ)
+        lines = []
+        with unittest.mock.patch.object(lint_cache, "free_bytes", return_value=10 * lint_cache.GB):
+            self.assertTrue(lint_cache.floor_refuses(target, environ))
+            with lint_cache.named_cargo_session("relay-export-test", environ, log=lines.append) as scratch:
+                self.assertNotEqual(scratch, target)
+                self.assertTrue(os.path.isdir(scratch))
+                self.assertTrue(locked_free(target))  # no lock: nothing shared is built in
+            self.assertFalse(os.path.exists(scratch))
+            self.assertFalse(os.path.exists(target), "the new copy goes without; no room is made for it")
+            self.assertTrue(any("not kept" in line for line in lines), lines)
+            unit = make_unit(os.path.join(target, "debug"), "a", "0123456789abcdef", 1000, 10)
+            self.assertFalse(lint_cache.floor_refuses(target, environ))
+            with lint_cache.named_cargo_session("relay-export-test", environ) as used:
+                self.assertEqual(used, target)
+            self.assertTrue(all(os.path.exists(p) for p in unit))
+        with unittest.mock.patch.object(lint_cache, "free_bytes", return_value=40 * lint_cache.GB):
+            self.assertFalse(lint_cache.floor_refuses(lint_cache.cargo_target_dir("other", environ), environ))
+
+    # Tests [@ANCHOR: lint_cache:floor_refuses]
+    # Tests [@ANCHOR: lint_cache:cargo_session]
+    def test_under_the_floor_a_managed_session_builds_in_a_scratch_directory(self):
+        environ = {"XDG_CACHE_HOME": self._tmp.name, "HAMS_LINT_FREE_FLOOR_GB": "30", "HAMS_LINT_CARGO_REPO": "hams_open"}
+        target = lint_cache.cargo_target_dir("hams_open", environ)
+        environ.update(CARGO_TARGET_DIR=target, HAMS_LINT_CARGO_MANAGED=target)
+        with unittest.mock.patch.object(lint_cache, "free_bytes", return_value=10 * lint_cache.GB):
+            with lint_cache.cargo_session(environ) as scratch:
+                self.assertNotEqual(scratch, target)
+                self.assertTrue(os.path.isdir(scratch))
+        self.assertFalse(os.path.exists(scratch))
+        self.assertFalse(os.path.exists(target))
 
     # Tests [@ANCHOR: lint_cache:other_caches]
     def test_unbudgeted_caches_are_reported_with_sizes(self):
@@ -568,13 +709,13 @@ class SyncTreeTest(unittest.TestCase):
         home = os.path.join(self._tmp.name, "home")
         with unittest.mock.patch.dict(os.environ, {"XDG_CACHE_HOME": home}):
             base = lint_cache.disk_cargo_base()
-            old = os.path.join(base, "old-1.0-abcd1234")
+            old = os.path.join(base, "old-1.0.0-abcd1234")
             os.makedirs(old)
-            work = os.path.join(home, "hams-lint", "work", "old-1.0-abcd1234", "repo")
+            work = os.path.join(home, "hams-lint", "work", "old-1.0.0-abcd1234", "repo")
             os.makedirs(work)
             long_ago = time.time() - 100 * 86400
             os.utime(old, (long_ago, long_ago))
-            self.assertEqual(lint_cache.drop_unused_dirs(base, keep=None), ["old-1.0-abcd1234"])
+            self.assertEqual(lint_cache.drop_unused_dirs(base, keep=None, current="1.1.0-0badc0de"), ["old-1.0.0-abcd1234"])
             self.assertFalse(os.path.exists(work))
 
 
@@ -799,7 +940,7 @@ class TmpGuardTest(unittest.TestCase):
 class FullRunPlacementTests(unittest.TestCase):
     # Tests [@ANCHOR: lint_cache:cargo_base]
     # Tests [@ANCHOR: lint_cache:lint_slot]
-    def test_a_full_run_builds_on_disk_in_one_directory_whatever_its_slot(self):
+    def test_every_run_builds_on_disk_and_a_full_run_in_one_directory_whatever_its_slot(self):
         with tempfile.TemporaryDirectory() as tmp:
             environ = {"HOME": tmp, "HAMS_RAM_DIRS": "1", "HAMS_RAM_ROOT": os.path.join(tmp, "ram"),
                        "HAMS_RAM_MIN_FREE_GB": "0", "HAMS_LINT_SLOT": "3"}
@@ -808,7 +949,7 @@ class FullRunPlacementTests(unittest.TestCase):
                 os.environ.pop("XDG_CACHE_HOME", None)
                 merge = lint_cache.cargo_target_dir("hams_com", environ)
                 full = lint_cache.cargo_target_dir("hams_com", dict(environ, HAMS_LINT_FULL_RUN="1"))
-            self.assertEqual(merge, os.path.join(tmp, "ram", "hams-lint-cargo", "hams_com-1.0-abc-s3"))
+            self.assertEqual(merge, os.path.join(tmp, ".cache", "hams-lint-cargo", "hams_com-1.0-abc-s3"))
             self.assertEqual(full, os.path.join(tmp, ".cache", "hams-lint-cargo", "hams_com-1.0-abc"))
 
 

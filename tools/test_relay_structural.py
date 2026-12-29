@@ -69,6 +69,9 @@ class ReuseTests(unittest.TestCase):
         self.old_cache = os.environ.get("XDG_CACHE_HOME")
         os.environ["XDG_CACHE_HOME"] = self.cache
         self.addCleanup(self.restore)
+        plain = mock.patch.dict(os.environ, {"HAMS_LINT_RELAY_OVERLAY": "0"})  # these tests replace _run_group, the plain shared-directory path
+        plain.start()
+        self.addCleanup(plain.stop)
 
     def restore(self):
         if self.old_cache is None:
@@ -152,7 +155,9 @@ class OverlayTests(unittest.TestCase):
         with open(os.path.join(self.bin, "cargo"), "w") as handle:
             handle.write(FAKE_CARGO % LISTING.strip())
         os.chmod(os.path.join(self.bin, "cargo"), 0o755)
-        self.env = dict(os.environ, XDG_CACHE_HOME=self.cache, HAMS_LINT_RELAY_OVERLAY="1", PATH=self.bin + os.pathsep + os.environ["PATH"])
+        self.env = dict(os.environ, XDG_CACHE_HOME=self.cache, PATH=self.bin + os.pathsep + os.environ["PATH"])
+        for name in ("HAMS_LINT_RELAY_OVERLAY", "CARGO_TARGET_DIR", "HAMS_LINT_NO_CACHE"):
+            self.env.pop(name, None)  # the overlay is the default
         self.base = os.path.join(self.cache, "hams-lint-cargo")
 
     def _probe(self, warm_build):
@@ -223,6 +228,33 @@ class OverlayTests(unittest.TestCase):
     def git_worktrees(self):
         out = subprocess.run(["git", "-C", self.repo, "worktree", "list"], capture_output=True, text=True).stdout
         return len(out.strip().splitlines())
+
+    def test_the_overlay_is_the_default_and_its_layers_live_in_the_disk_base(self):
+        import ram_dirs
+
+        done = self.run_step()
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(len(self.stack()), 1)
+        self.assertEqual(self.base, lint_cache.cargo_base(self.env))
+        self.assertFalse(ram_dirs.under_ram_root(self.base, environ=self.env))
+        self.assertFalse([n for n in os.listdir(self.base) if n.startswith("relay-structural-")], "the plain shared directory was not used")
+
+    def test_the_bootstrap_checkout_is_made_beside_the_base_and_removed(self):
+        made = []
+        real = tempfile.mkdtemp
+
+        def record(*args, **kwargs):
+            made.append(real(*args, **kwargs))
+            return made[-1]
+
+        os.makedirs(self.base, exist_ok=True)
+        with mock.patch.object(rs.tempfile, "mkdtemp", record), mock.patch.object(rs, "_overlay_run", lambda *args: 0):
+            rs._bootstrap_base(self.base, "relaytest", self.repo, self.env)
+        self.assertEqual(len(made), 1)
+        self.assertEqual(os.path.dirname(made[0]), self.cache)
+        self.assertTrue(os.path.basename(made[0]).startswith("hams-relay-base-"))
+        self.assertFalse(os.path.exists(made[0]))
+        self.assertEqual(self.git_worktrees(), 1)
 
     def test_the_overlay_can_be_turned_off(self):
         self.env["HAMS_LINT_RELAY_OVERLAY"] = "0"
@@ -318,6 +350,8 @@ class MainTests(Fixture):
         environ.start()
         self.addCleanup(environ.stop)
         os.environ.pop(lint_cache.FULL_RUN_ENV, None)  # a full lint run sets it, and it changes the slot and target directory names
+        os.environ["HAMS_LINT_RELAY_OVERLAY"] = "0"  # these tests check the plain shared-directory path (OverlayTests the default)
+        os.environ["HAMS_LINT_FREE_FLOOR_GB"] = "0"  # the cache is in a temporary directory, which may be a small tmpfs
 
     def run_main(self, listing, test_exit=0, with_relay=True):
         bin_dir = os.path.join(self.root, "bin")

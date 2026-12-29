@@ -7,7 +7,7 @@ A slow build step (the relay's cargo tests, later OpenWrt SDK or bundler caches)
 before it, and a copy per slot cost several GB of RAM each. Here each run mounts its own overlay (`unshare -rm`, no root needed) over the warm STACK of its key, with a
 fresh upper directory of its own, so the tool rebuilds only what the run's tree changed and runs never block one another. The upper is thrown away afterwards.
 
-The caller plugs in only: the `base` directory (the lint Cargo base in RAM, or any directory on a file system with `rename`, for example /home on btrfs for a big cache), a
+The caller plugs in only: the `base` directory (the lint Cargo base on the disk, or any directory on a file system with `rename`, for example /home on btrfs for a big cache), a
 `key` naming the stack (project, toolchain version, target triple, profile and features), `promote` (True when the run builds exactly main) and the environment
 variable that points its tool at `run.mount` (`CARGO_TARGET_DIR=<mount>/target`). Everything the tool must keep warm goes below `run.mount`; the mount point is the same
 path for every run of a key (tools hash absolute paths into their fingerprints) and lies beside `base`, never in it.
@@ -16,7 +16,7 @@ path for every run of a key (tools hash absolute paths into their fingerprints) 
         done = subprocess.run(run.argv(command))      # once or several times; exit WARM_MOUNT_FAILED (125): the mount failed, use the plain directory
         run.passed = done.returncode == 0
 
-Stack: layers named `warm-<key>-<id>` directly in `base` (so the RAM budget of `ram_dirs.prune_lint_cache` counts them), newest first, published as the TARGET TEXT of the
+Stack: layers named `warm-<key>-<id>` directly in `base` (on the disk, beside the lint Cargo directories), newest first, published as the TARGET TEXT of the
 symlink `warm-<key>-current` (`layer:layer:...`). A run reads the link once and holds a SHARED flock on every layer it mounts; publishing replaces the link with
 `os.replace` (atomic), so it never disturbs a mounted run. A passing run that builds exactly main keeps its upper as the new top layer (promotion: nothing is copied; a
 lower layer never changes while mounted); any other run's upper is always discarded. With no stack yet the CALLER builds the base from a main checkout first (`promote=True`).
