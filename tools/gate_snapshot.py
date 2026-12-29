@@ -89,13 +89,16 @@ def origin_main(repo, fetch=True):
 
 # [@ANCHOR: gate_snapshot:recorded_shared_commit]
 def recorded_shared_commit(open_repo, open_commit):
-    """The hams_shared commit that hams_open's tree at `open_commit` records (its `hams_shared` gitlink). Raises
-    `SnapshotError` when the tree has no such gitlink."""
+    """The hams_shared commit that hams_open's tree at `open_commit` records (its `hams_shared` gitlink). Where
+    hams_shared is a plain directory of hams_open (no gitlink), it is `open_commit` itself, as a full commit id. Raises
+    `SnapshotError` when the tree has neither."""
     listing = _git(open_repo, "ls-tree", open_commit, "hams_shared")
     found = re.match(r"^160000 commit ([0-9a-f]{40})\thams_shared$", listing)
-    if not found:
-        raise SnapshotError("hams_open %s has no hams_shared gitlink (got %r)" % (open_commit[:12], listing))
-    return found.group(1)
+    if found:
+        return found.group(1)
+    if re.match(r"^040000 tree [0-9a-f]{40}\thams_shared$", listing):
+        return _git(open_repo, "rev-parse", open_commit + "^{commit}")
+    raise SnapshotError("hams_open %s has no hams_shared gitlink or directory (got %r)" % (open_commit[:12], listing))
 
 
 # [@ANCHOR: gate_snapshot:gate_snapshot_trees_class]
@@ -126,7 +129,8 @@ def create_trees(workspace, parent, com_commit, open_commit, shared_commit):
     and returns `Trees`. The hams_com tree's `hams_shared` link then resolves into the hams_open tree. An existing directory
     is verified, not rebuilt (each worktree is `git worktree lock`ed, so no `git worktree prune`, hygiene or cleanup script can drop
     its admin directory while a round runs; round 134 lost one that way: `git ls-files` failed in the tree): it must already be at these commits, else `SnapshotError` (use `prune`). Raises `SnapshotError`
-    when a commit is missing from its repository."""
+    when a commit is missing from its repository. When `shared_commit` is `open_commit` (hams_shared a plain directory of
+    hams_open), the hams_open tree already holds hams_shared and no third worktree is made."""
     gate = os.path.join(parent, gate_dir_name(com_commit, open_commit))
     com_main, open_main = os.path.join(workspace, "hams_com"), os.path.join(workspace, "hams_open")
     shared_main = os.path.join(open_main, "hams_shared")
@@ -142,7 +146,8 @@ def create_trees(workspace, parent, com_commit, open_commit, shared_commit):
             continue
         _git(source, "worktree", "add", "--detach", "-f", target, commit)
         _git(source, "worktree", "lock", "--reason", "gate snapshot", target)
-    if not os.path.exists(os.path.join(shared, ".git")):
+    # shared_commit == open_commit: hams_shared is a plain directory of hams_open, already in the hams_open tree.
+    if shared_commit != open_commit and not os.path.exists(os.path.join(shared, ".git")):
         if os.path.isdir(shared) and not os.listdir(shared):
             os.rmdir(shared)  # hams_open's checkout leaves the gitlink as an empty directory
         _git(shared_main, "worktree", "add", "--detach", "-f", shared, shared_commit)
