@@ -2437,6 +2437,7 @@ def rebuild_db(db_name, redis_flush_db=None):
 SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = :'dbname';
 DROP DATABASE IF EXISTS "{db_name}" WITH (FORCE);
 CREATE DATABASE "{db_name}";
+ALTER DATABASE "{db_name}" SET timezone TO 'UTC';
 {marker_sql}
 \\c "{db_name}"
 CREATE EXTENSION IF NOT EXISTS vector;
