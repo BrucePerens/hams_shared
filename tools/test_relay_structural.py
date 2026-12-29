@@ -312,6 +312,13 @@ class WatchedDirsTests(Fixture):
 
 
 class MainTests(Fixture):
+    def setUp(self):
+        super().setUp()
+        environ = mock.patch.dict(os.environ)
+        environ.start()
+        self.addCleanup(environ.stop)
+        os.environ.pop(lint_cache.FULL_RUN_ENV, None)  # a full lint run sets it, and it changes the slot and target directory names
+
     def run_main(self, listing, test_exit=0, with_relay=True):
         bin_dir = os.path.join(self.root, "bin")
         os.makedirs(bin_dir, exist_ok=True)

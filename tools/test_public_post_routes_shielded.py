@@ -29,6 +29,7 @@ ALLOWED_WITHOUT_SHIELD_OR_LOGIN = {
     ("hams_helpdesk", "report"): "browser exception report, rate limited per network (_rate_limited)",
     ("hams_helpdesk", "receive_github_webhook"): "GitHub webhook, verify_github_signature",
     ("knowledge", "manual_feedback"): "helpful/not-helpful vote: honeypot, once per session, per-network hourly cap",
+    ("ham_onboarding", "report"): "broken sign-in page beacon (the page's scripts may be what failed): code words only, per-address limit",
     ("pager_duty", "heartbeat"): "the uuid in the URL is the secret; unknown uuids are counted per network",
     ("parking", "inquiry"): "parked-domain form: stateless HMAC token bound to the host, honeypot, per-address and global rate limit",
     ("ses_webhook", "receive_sns_webhook"): "SNS webhook, verify_sns_signature",

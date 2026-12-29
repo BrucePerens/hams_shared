@@ -64,7 +64,7 @@ def find_repo_root(start_dir):
         current = parent
 
 
-def run_llvm_cov_lcov(crate_dir, release=True, target_dir=None):
+def run_llvm_cov_lcov(crate_dir, release=True, target_dir=None, lib_only=False):
     """Runs `cargo llvm-cov` for the crate at `crate_dir`, real test suite included, and returns
     the raw LCOV text. Returns None on any real build/test failure -- a coverage report from a
     crate that doesn't even build cleanly would be actively misleading, not a degraded-but-useful
@@ -86,6 +86,8 @@ def run_llvm_cov_lcov(crate_dir, release=True, target_dir=None):
         cmd = ["cargo", "llvm-cov"]
         if release:
             cmd.append("--release")
+        if lib_only:
+            cmd.append("--lib")
         cmd.extend(["--remap-path-prefix", "--lcov", "--output-path", lcov_path])
         proc = subprocess.run(cmd, cwd=crate_dir, capture_output=True, text=True, env=env)
         if proc.returncode != 0:
@@ -181,6 +183,11 @@ def main():
         help="Use a debug build instead of --release (faster to build, slower to run)",
     )
     parser.add_argument(
+        "--lib",
+        action="store_true",
+        help="Run only the library's own unit tests, not the integration tests under tests/",
+    )
+    parser.add_argument(
         "--target-dir",
         default=None,
         help="Keep the instrumented build here (reused across runs, never deleted); default is a "
@@ -196,7 +203,7 @@ def main():
         )
         return 1
 
-    lcov_text = run_llvm_cov_lcov(args.crate_dir, release=not args.debug_build, target_dir=args.target_dir)
+    lcov_text = run_llvm_cov_lcov(args.crate_dir, release=not args.debug_build, target_dir=args.target_dir, lib_only=args.lib)
     if lcov_text is None:
         print(f"[!] ERROR: cargo llvm-cov failed for {args.crate_dir}", file=sys.stderr)
         return 1

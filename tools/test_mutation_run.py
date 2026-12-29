@@ -16,6 +16,7 @@ import os
 import sys
 import tempfile
 import unittest
+import uuid
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -82,24 +83,28 @@ class MainTests(unittest.TestCase):
             handle.write("def f(a, b):\n    if a > b:\n        return a - b\n    return b - a\n")
         with open(os.path.join(self.root, "tools", "test_m.py"), "w") as handle:
             handle.write("import m\n\ndef test_f():\n    assert m.f(3, 1) == 2\n")
+        # The worker's RAM directory is named after the target and shared by the whole machine: two runs of these tests
+        # at once must not both call it "m".
+        self.name = "m-" + uuid.uuid4().hex[:8]
+        self.result = os.path.join(self.tmp.name, "rep", "mutation", self.name + ".json")
         self.targets = os.path.join(self.tmp.name, "t.toml")
         with open(self.targets, "w") as handle:
-            handle.write('[[target]]\nname="m"\nroot="%s"\nfile="tools/m.py"\ncwd="tools"\ntest="python3 -m pytest -q -x test_m.py"\nbudget_minutes=1\nworkers=2\n' % self.root)
+            handle.write('[[target]]\nname="%s"\nroot="%s"\nfile="tools/m.py"\ncwd="tools"\ntest="python3 -m pytest -q -x test_m.py"\nbudget_minutes=1\nworkers=2\n' % (self.name, self.root))
 
     def test_load_hold_runs_nothing_and_exits_4(self):
         code = mutation_run.main([self.targets], load=lambda: FakeLoad("load HOLD: busy"))
         self.assertEqual(code, common.EXIT_NOT_IDLE)
-        self.assertFalse(os.path.exists(os.path.join(self.tmp.name, "rep", "mutation", "m.json")))
-        self.assertIn("stopped before m", open(os.path.join(self.tmp.name, "rep", "overnight.log")).read())
+        self.assertFalse(os.path.exists(self.result))
+        self.assertIn("stopped before " + self.name, open(os.path.join(self.tmp.name, "rep", "overnight.log")).read())
 
     def test_dry_run_starts_nothing(self):
         self.assertEqual(mutation_run.main([self.targets, "--dry-run"], load=lambda: FakeLoad()), 0)
-        self.assertFalse(os.path.exists(os.path.join(self.tmp.name, "rep", "mutation", "m.json")))
+        self.assertFalse(os.path.exists(self.result))
 
     def test_missing_target_file_is_a_failed_result_not_a_crash(self):
         os.unlink(os.path.join(self.root, "tools", "m.py"))
         self.assertEqual(mutation_run.main([self.targets], load=lambda: FakeLoad()), 1)
-        self.assertEqual(common.read_json(os.path.join(self.tmp.name, "rep", "mutation", "m.json"))["status"], "error")
+        self.assertEqual(common.read_json(self.result)["status"], "error")
 
     def test_bad_targets_file_exits_2(self):
         self.assertEqual(mutation_run.main([os.path.join(self.tmp.name, "none.toml")], load=lambda: FakeLoad()), 2)
@@ -109,7 +114,7 @@ class MainTests(unittest.TestCase):
         live = os.path.join(self.root, "tools", "m.py")
         before = open(live, "rb").read()
         self.assertEqual(mutation_run.main([self.targets], load=lambda: FakeLoad()), 0)
-        document = common.read_json(os.path.join(self.tmp.name, "rep", "mutation", "m.json"))
+        document = common.read_json(self.result)
         self.assertEqual(document["status"], "done")
         self.assertTrue(document["original_unchanged"])
         self.assertGreater(document["survived"], 0)
@@ -123,7 +128,7 @@ class MainTests(unittest.TestCase):
         with open(os.path.join(self.root, "tools", "test_m.py"), "w") as handle:
             handle.write("def test_f():\n    assert False\n")
         self.assertEqual(mutation_run.main([self.targets], load=lambda: FakeLoad()), 1)
-        self.assertEqual(common.read_json(os.path.join(self.tmp.name, "rep", "mutation", "m.json"))["status"], "baseline_fails")
+        self.assertEqual(common.read_json(self.result)["status"], "baseline_fails")
 
     def test_summary_line_counts_statuses_and_survivors(self):
         path = os.path.join(self.tmp.name, "r.json")

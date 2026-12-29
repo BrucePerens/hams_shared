@@ -796,6 +796,22 @@ class TmpGuardTest(unittest.TestCase):
             self.assertNotIn(os.path.join(tmp, "old"), report)
 
 
+class FullRunPlacementTests(unittest.TestCase):
+    # Tests [@ANCHOR: lint_cache:cargo_base]
+    # Tests [@ANCHOR: lint_cache:lint_slot]
+    def test_a_full_run_builds_on_disk_in_one_directory_whatever_its_slot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            environ = {"HOME": tmp, "HAMS_RAM_DIRS": "1", "HAMS_RAM_ROOT": os.path.join(tmp, "ram"),
+                       "HAMS_RAM_MIN_FREE_GB": "0", "HAMS_LINT_SLOT": "3"}
+            os.makedirs(environ["HAMS_RAM_ROOT"])
+            with unittest.mock.patch.dict(os.environ, {"HOME": tmp}), unittest.mock.patch.object(lint_cache, "toolchain_id", lambda _e=None: "1.0-abc"):
+                os.environ.pop("XDG_CACHE_HOME", None)
+                merge = lint_cache.cargo_target_dir("hams_com", environ)
+                full = lint_cache.cargo_target_dir("hams_com", dict(environ, HAMS_LINT_FULL_RUN="1"))
+            self.assertEqual(merge, os.path.join(tmp, "ram", "hams-lint-cargo", "hams_com-1.0-abc-s3"))
+            self.assertEqual(full, os.path.join(tmp, ".cache", "hams-lint-cargo", "hams_com-1.0-abc"))
+
+
 if __name__ == "__main__":
     unittest.main()
 
