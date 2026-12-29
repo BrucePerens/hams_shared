@@ -898,6 +898,50 @@ class EndToEndTests(unittest.TestCase):
         self.assertNotIn("hosts=", run_linters.stamp_text("full", ["flake8"]))
 
 
+class PlainSharedEndToEndTests(unittest.TestCase):
+    """EndToEndTests with hams_shared as a plain directory of hams_open (no repository of its own): it travels in the hams_open
+    mirror, and @HAMS_SHARED@ still names it on the machine."""
+
+    restore, bundle, run_remote = EndToEndTests.restore, EndToEndTests.bundle, EndToEndTests.run_remote
+
+    def setUp(self):
+        EndToEndTests.setUp(self)
+        folded = os.path.join(self.tmp, "local", "folded", "hams_open")
+        shutil.copytree(self.open, folded, ignore=shutil.ignore_patterns(".git"))
+        shutil.copytree(self.shared, os.path.join(folded, "hams_shared"), ignore=shutil.ignore_patterns(".git"))
+        make_repo(folded, {})
+        self.open = folded
+        self.roots = {"hams_com": self.com, "hams_open": folded, "hams_shared": os.path.join(folded, "hams_shared")}
+        self.mirror = os.path.join(self.remote_home, "mirror", "hams_open")
+
+    def listed(self):
+        return subprocess.run(["git", "-C", self.mirror, "ls-files"], capture_output=True, text=True).stdout.split()
+
+    def test_the_shared_directory_is_part_of_the_hams_open_mirror(self):
+        probe = "import os, sys; print('SHARED-' + str(os.path.isfile(sys.argv[1])))"
+        status, problems, _seconds = self.run_remote(
+            self.bundle(("probe", ["/usr/bin/python3", "-c", probe, "@HAMS_SHARED@/tools/run_linters.py"])))
+        text = "\n".join(self.lines)
+        self.assertEqual((status, problems), ("ok", []), text)
+        self.assertIn("SHARED-True", text)
+        self.assertNotIn("hams_shared@", text)
+        self.assertFalse(os.path.exists(os.path.join(self.mirror, "hams_shared", ".hams_lint_sync")))
+        self.assertIn("hams_shared/tools/run_linters.py", self.listed())
+
+    def test_a_mirror_made_while_hams_shared_was_a_submodule_is_rebuilt_in_full(self):
+        self.run_remote(self.bundle(("say", ["/usr/bin/python3", "-c", "pass"])))
+        nested = os.path.join(self.mirror, "hams_shared")
+        git(nested, "init", "-q")  # what commit_mirror left there for the submodule
+        write(os.path.join(self.mirror, "hams_shared", "stale.txt"), "old\n")
+        self.lines.clear()
+        status, problems, _seconds = self.run_remote(self.bundle(("say", ["/usr/bin/python3", "-c", "pass"])))
+        self.assertEqual((status, problems), ("ok", []), "\n".join(self.lines))
+        self.assertTrue(any("sync hams_open: full tree" in line for line in self.lines), self.lines)
+        self.assertFalse(os.path.exists(os.path.join(nested, ".git")))
+        self.assertFalse(os.path.exists(os.path.join(nested, "stale.txt")))
+        self.assertIn("hams_shared/tools/run_linters.py", self.listed())
+
+
 class ProvisionTests(unittest.TestCase):
     def test_the_non_interactive_ssh_command_puts_user_level_toolchains_on_the_path(self):
         transport = lr.SshTransport("m", {"ssh": {"target": "ai@h", "args": []}})
