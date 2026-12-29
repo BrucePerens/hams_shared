@@ -295,6 +295,28 @@ class MainTests(unittest.TestCase):
             self.assertEqual(cdr.main(args + ["--generate-baseline"]), 0)
             self.assertEqual(cdr.main(args), 0)
 
+    def test_a_plain_hams_shared_directory_keeps_its_findings_in_its_own_baseline(self):
+        # hams_shared folded into hams_open: hams_open's run now reads hams_shared's Markdown too
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = os.path.join(os.path.realpath(tmp), "hams_open")
+            for rel, text in (("docs/a.md", "See `gone.py`.\n"), ("hams_shared/docs/b.md", "See `gone_shared.py`.\n")):
+                os.makedirs(os.path.dirname(os.path.join(repo, rel)), exist_ok=True)
+                with open(os.path.join(repo, rel), "w", encoding="utf-8") as handle:
+                    handle.write(text)
+            subprocess.run(["git", "-C", repo, "init", "-q"], check=True)
+            subprocess.run(["git", "-C", repo, "add", "."], check=True)
+            subprocess.run(["git", "-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "x"], check=True)
+            baseline = os.path.join(tmp, "doc_references_baseline_hams_open.json")
+            shared_baseline = os.path.join(tmp, "doc_references_baseline_hams_shared.json")
+            args = [repo, "--baseline", baseline]
+            self.assertEqual(cdr.main(args + ["--generate-baseline"]), 0)
+            self.assertEqual(cdr.load_baseline(baseline), {"docs/a.md|path|gone.py"})
+            self.assertEqual(cdr.load_baseline(shared_baseline), {"docs/b.md|path|gone_shared.py"})
+            self.assertEqual(cdr.main(args), 0)
+            with open(os.path.join(repo, "hams_shared", "docs", "b.md"), "a", encoding="utf-8") as handle:
+                handle.write("Also `gone_too.py`.\n")
+            self.assertEqual(cdr.main(args), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -468,6 +468,16 @@ def save_baseline(path, keys):
         handle.write("\n")
 
 
+SHARED_PREFIX = "hams_shared/"
+
+
+def plain_shared(root):
+    """True when `root`'s HEAD holds hams_shared as a plain directory (hams_open after hams_shared was folded into it), not as a
+    submodule. Its findings then come with `root`'s, and stay recorded in hams_shared's own baseline (without the prefix)."""
+    done = subprocess.run(["git", "-C", root, "ls-tree", "HEAD", "hams_shared"], capture_output=True, text=True)
+    return done.returncode == 0 and done.stdout.startswith("040000 ")
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("directory", nargs="?", default=".")
@@ -483,11 +493,17 @@ def main(argv=None):
     check_target.require_scanned(len(markdown_files(root)), root, "check_doc_references", "Markdown files")
     findings = scan(root, args.sibling)
     keys = {key_of(f) for f in findings}
+    shared_path = os.path.join(os.path.dirname(baseline_path), "doc_references_baseline_hams_shared.json") if plain_shared(root) else None
     if args.generate_baseline:
+        if shared_path:
+            save_baseline(shared_path, {k[len(SHARED_PREFIX):] for k in keys if k.startswith(SHARED_PREFIX)})
+            keys = {k for k in keys if not k.startswith(SHARED_PREFIX)}
         save_baseline(baseline_path, keys)
         print(f"[*] Baseline written: {len(keys)} broken documentation references recorded at {baseline_path}")
         return 0
     baseline = load_baseline(baseline_path)
+    if shared_path:
+        baseline |= {SHARED_PREFIX + k for k in load_baseline(shared_path)}
     for finding in findings:
         if args.list or key_of(finding) not in baseline:
             print(f"{finding[0]}:{finding[1]}: {finding[2]}: {finding[3]}")
