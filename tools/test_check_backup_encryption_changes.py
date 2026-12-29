@@ -200,6 +200,22 @@ class RepoTests(unittest.TestCase):
         self.write("APPROVED_BACKUP_ENCRYPTION_CHANGES.md", APPROVAL + "\n")
         self.assertEqual(chk.check_repo(self.repo, today=datetime.date(2026, 11, 9)), [])
 
+    def test_a_plain_hams_shared_directory_is_checked_with_its_checkout_and_its_approvals_count(self):
+        # hams_shared folded into hams_open: run_linters passes <hams_open>/hams_shared, whose approvals file is hams_shared/docs/...
+        self.write("hams_shared/tools/provision.py", "print('x')\n")
+        self.write("hams_shared/" + chk.MARKER, "# approvals\n")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "fold")
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        shared = os.path.join(self.repo, "hams_shared")
+        self.write("hams_shared/tools/provision.py", "k = secrets.token_bytes(32)  # HAMS_CRYPTO_KEY\n")
+        self.write("tools/backup_new.py", "conf = 'repo3-cipher-type=none'\n")  # untracked, outside hams_shared
+        problems = chk.check_repo(shared, today=datetime.date(2026, 11, 9))
+        self.assertEqual(sorted(p.split(":")[0] for p in problems), ["hams_shared/tools/provision.py", "tools/backup_new.py"])
+        os.unlink(os.path.join(self.repo, "tools", "backup_new.py"))
+        self.write("hams_shared/" + chk.MARKER, "# approvals\n" + APPROVAL + "\n")
+        self.assertEqual(chk.check_repo(shared, today=datetime.date(2026, 11, 9)), [])
+
     def test_main_prints_and_returns_one_or_zero_and_passes_without_a_base(self):
         out = io.StringIO()
         self.assertEqual(chk.main([self.repo], out), 0)

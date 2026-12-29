@@ -35,6 +35,7 @@ import sys
 
 MARKER = os.path.join("docs", "APPROVED_BACKUP_ENCRYPTION_CHANGES.md")
 ROOT_MARKER = "APPROVED_BACKUP_ENCRYPTION_CHANGES.md"
+SHARED_MARKER = "hams_shared/" + MARKER  # hams_open with hams_shared as a plain directory (its docs link points there)
 RELEVANT_RE = re.compile(
     r"(?:^|/)(?:provision[^/]*\.(?:py|sh)|infrastructure\.py|b2_backup\.py|[^/]*backup[^/]*\.(?:py|service|timer|conf|sh)|pgbackrest[^/]*|"
     r"hams1_[^/]*\.(?:py|service|timer)|mirror_repos_to_b2\.py|host_requirements\.py)$|^(?:backup_management|daemon_key_manager)/")
@@ -146,7 +147,10 @@ def is_approved(path, rule, approvals):
 # [@ANCHOR: check_backup_encryption_changes:check_repo]
 def check_repo(repo, base="origin/main", today=None):
     """The problems of the change in `repo` against `merge-base(base, HEAD)`: a list of sentences (empty: clean). An unavailable git or base
-    is reported on standard error by `main` and gives no problems; a diff that cannot be read is a problem."""
+    is reported on standard error by `main` and gives no problems; a diff that cannot be read is a problem. A directory inside a checkout
+    (hams_shared as a plain directory of hams_open) is checked as that whole checkout: git's names are relative to its top level."""
+    code, top = run_git(repo, "rev-parse", "--show-toplevel")
+    repo = top.strip() if code == 0 and top.strip() else repo
     code, merge_base = run_git(repo, "merge-base", base, "HEAD")
     if code != 0 or not merge_base.strip():
         return []
@@ -163,7 +167,7 @@ def check_repo(repo, base="origin/main", today=None):
         except (OSError, UnicodeDecodeError):
             continue
     approvals = []
-    for marker in (MARKER, ROOT_MARKER):
+    for marker in (MARKER, ROOT_MARKER, SHARED_MARKER):
         for added, _ in files.get(marker, []):
             approvals.extend(parse_approvals(added, today))
     problems = []
