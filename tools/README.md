@@ -2263,7 +2263,7 @@ python3 hams_shared/tools/test.py --snapshot-gate                           # cr
 ```
 
 `create`: refuses on the production host (`hams1`, or a production marker file); fetches `origin main` of hams_com, hams_open and hams_shared; reads the three commits (hams_shared
-from the gitlink of hams_open's `origin/main`); makes `<parent>/gate_<com>_<open>/{hams_com,hams_open,hams_open/hams_shared}` as detached worktrees (an existing directory for the
+from the gitlink of hams_open's `origin/main`, or hams_open's own commit where hams_shared is a plain directory of it); makes `<parent>/gate_<com>_<open>/{hams_com,hams_open,hams_open/hams_shared}` as detached worktrees (an existing directory for the
 same commits is reused); builds `libcloudflared.so` (with `build_cloudflared_ffi.py --force`) and the relay test binary (`cargo build --features test-hooks --locked`, then the
 `.console_tree` file) when they are missing or stale, at `nice -n 10`; writes a stamp (`<output>.gate_stamp`: the git tree ids of the sources) beside each output; chooses shards
 (`--shards-file`: modules keep their shard from an earlier `gate_shards.json`; otherwise round robin); writes `gate_snapshot.json` and `gate_shards.json` (a list of lists of
@@ -2285,7 +2285,7 @@ Purpose: the commit that is `origin/main` now. `fetch` runs `git fetch -q origin
 
 ### `[@ANCHOR: gate_snapshot:recorded_shared_commit]` `recorded_shared_commit(open_repo, open_commit)`
 
-Purpose: which hams_shared commit hams_open's tree records. Returns the id of the `hams_shared` gitlink (`git ls-tree`). Raises `SnapshotError` when there is none.
+Purpose: which hams_shared commit hams_open's tree records. Returns the id of the `hams_shared` gitlink (`git ls-tree`); where hams_shared is a plain directory of hams_open, the full id of `open_commit` itself (`create_trees` then makes no third worktree). Raises `SnapshotError` when there is neither.
 
 | Argument | Type | Meaning |
 |---|---|---|
