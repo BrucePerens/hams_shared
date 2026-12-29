@@ -1076,12 +1076,14 @@ def shared_checkout_staleness(shared_root):
     (fix_worktree_symlinks.py), so a main checkout that has fallen behind makes every worktree lint
     and test against stale tools: on 2026-10-29 one that was 18 commits behind made `--changed` run
     the whole tools suite for 12 minutes, fail 5 tests that pass on origin/main, and never write a
-    pass stamp. `git fetch` is tried first (20 s limit) so the comparison is not itself stale."""
+    pass stamp. `git fetch` is tried first (20 s limit) so the comparison is not itself stale. Only commits that change
+    `shared_root` count (`-- .`): where hams_shared is a plain directory of hams_open, a hams_open commit elsewhere does
+    not make the tools stale; at the top of a hams_shared checkout that is every commit with a change."""
     try:
         subprocess.run(["git", "-C", shared_root, "fetch", "-q", "origin"], capture_output=True, timeout=20)
     except (OSError, subprocess.TimeoutExpired):
         pass
-    behind = _git_lines(shared_root, "rev-list", "--count", "HEAD..origin/main")
+    behind = _git_lines(shared_root, "rev-list", "--count", "HEAD..origin/main", "--", ".")
     if not behind:
         return None, False, "no origin/main to compare with"
     git_dir = _git_lines(shared_root, "rev-parse", "--absolute-git-dir")
