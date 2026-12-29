@@ -66,6 +66,10 @@ EXCLUDE_DIRS = {
     "node_modules",
     "hams_community",
     "hams_com",
+    # The developer tools (hams_lint, rust_function_scan). This check has only ever run on hams_com and hams_open, so they were never
+    # in its scope while hams_shared was a submodule; as a directory of hams_open they stay out, as tools/ is out of the Python and
+    # JavaScript scans. A tools/ directory elsewhere (daemons/*/tools) is scanned as before.
+    "hams_shared",
 }
 
 DEFAULT_BASELINE_FILENAME = "rust_function_test_anchor_baseline.json"
