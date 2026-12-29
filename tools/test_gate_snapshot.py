@@ -58,9 +58,10 @@ def host_elf():
 
 
 class Workspace:
-    """workspace/{hams_com, hams_open, hams_open/hams_shared}, each pushed to its own bare origin."""
+    """workspace/{hams_com, hams_open, hams_open/hams_shared}, each pushed to its own bare origin. `folded`: hams_shared is a
+    plain directory of hams_open instead (no gitlink, no repository of its own)."""
 
-    def __init__(self, root):
+    def __init__(self, root, folded=False):
         self.root = root
         self.origins = {}
         for name, path in (("shared", "hams_open/hams_shared"), ("open", "hams_open"), ("com", "hams_com")):
@@ -68,11 +69,12 @@ class Workspace:
             subprocess.run(["git", "init", "-q", "--bare", "-b", "main", self.origins[name]], check=True)
         self.path = lambda *p: os.path.join(root, *p)
         write(self.path("hams_open/hams_shared/tools/a.py"))
-        self.init("hams_open/hams_shared", "shared")
+        if not folded:
+            self.init("hams_open/hams_shared", "shared")
         write(self.path("hams_open/mod_open/__manifest__.py"), "{}\n")
         write(self.path("hams_open/daemons/cloudflared-ffi/main.go"), "package main\n")
         write(self.path("hams_open/daemons/cloudflared-ffi/go.mod"), "module x\ngo 1.22\n")
-        self.init("hams_open", "open", extra=["hams_shared"])
+        self.init("hams_open", "open", extra=() if folded else ["hams_shared"])
         write(self.path("hams_com/mod_com/__manifest__.py"), "{}\n")
         write(self.path("hams_com/other/__manifest__.py"), "{}\n")
         write(self.path("hams_com/daemons/hams_local_relay/src.rs"), "fn main(){}\n")
@@ -164,6 +166,39 @@ class CommitTests(SnapshotTestBase):
         with self.assertRaises(gs.SnapshotError):
             gs.recorded_shared_commit(self.ws.path("hams_com"), git(com, "rev-parse", "HEAD"))
         self.assertEqual(gs.gate_dir_name("a" * 40, "b" * 40), "gate_aaaaaaaaa_bbbbbbbbb")
+
+
+class FoldedSharedTests(SnapshotTestBase):
+    """hams_shared as a plain directory of hams_open (no gitlink): the hams_open tree holds it."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.ws = Workspace(self.tmp.name, folded=True)
+        self.cargo = os.path.join(self.tmp.name, "cargo-target")
+        self.out = []
+
+    # Tests [@ANCHOR: gate_snapshot:recorded_shared_commit]
+    # Tests [@ANCHOR: gate_snapshot:create_trees]
+    # Tests [@ANCHOR: gate_snapshot:verify_snapshot]
+    # Tests [@ANCHOR: gate_snapshot:prune_snapshots]
+    def test_a_plain_hams_shared_directory_is_part_of_the_hams_open_tree(self):
+        open_main = self.ws.path("hams_open")
+        open_commit = git(open_main, "rev-parse", "HEAD")
+        self.assertEqual(gs.recorded_shared_commit(open_main, open_commit[:12]), open_commit)
+        manifest = self.create()
+        trees = manifest["trees"]
+        self.assertEqual(trees["shared_commit"], trees["open_commit"])
+        self.assertEqual(trees["shared"], os.path.join(trees["open"], "hams_shared"))
+        self.assertTrue(os.path.isfile(os.path.join(trees["shared"], "tools", "a.py")))
+        self.assertFalse(os.path.lexists(os.path.join(trees["shared"], ".git")))
+        self.assertEqual(os.path.realpath(os.path.join(trees["com"], "hams_shared")), os.path.realpath(trees["shared"]))
+        self.assertEqual(gs.verify_snapshot(trees["parent"], environ=self.env(manifest)), [])
+        self.ws.advance("hams_open", "open")
+        self.assertTrue(any(p.startswith("shared is behind") for p in gs.verify_snapshot(trees["parent"], environ=self.env(manifest))))
+        self.assertEqual(gs.prune_snapshots(os.path.join(self.tmp.name, "gates"), keep=0, out=self.out.append), [trees["parent"]])
+        self.assertFalse(os.path.exists(trees["parent"]))
+        self.assertEqual(git(open_main, "worktree", "list", "--porcelain").count("worktree "), 1)
 
 
 class CreateTests(SnapshotTestBase):
