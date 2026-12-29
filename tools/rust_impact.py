@@ -17,8 +17,6 @@ import glob
 import os
 import re
 
-from tree_files import tree_walk
-
 try:
     import tomllib
 except ImportError:  # Python before 3.11: every crate is checked
@@ -91,6 +89,9 @@ def outside_references(crate_dir):
     """Paths outside `crate_dir` that its Rust sources name with a relative string: `include_str!`/`#[path]` (resolved from the source file) and any
     other `"../..."` literal (resolved from the nearest manifest directory, as with CARGO_MANIFEST_DIR). A bare `".."`/`"../.."` counts only beside
     CARGO_MANIFEST_DIR. A separate workspace nested in the crate (a fuzz crate) is not read. Textual and generous. Full entry: tools/README.md."""
+    # Imported here: run_linters imports this module on lint machines and in fixtures that carry only the files it needs at start.
+    from tree_files import tree_walk
+
     top = os.path.realpath(crate_dir)
     found = set()
     for root, _dirs, names in tree_walk(top, ".rs", ("target", "node_modules"), skip_hidden=True, untracked=True):
