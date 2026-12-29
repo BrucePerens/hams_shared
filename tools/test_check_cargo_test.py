@@ -39,5 +39,57 @@ class CommandTests(unittest.TestCase):
         self.assertFalse([c for c in chk.TEST_CRATES if os.path.isabs(c)])
 
 
+class NarrowTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = os.path.realpath(self.tmp.name)
+
+    def _write(self, rel, text):
+        path = os.path.join(self.root, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+        return path
+
+    def _crate(self, name, deps=(), source=""):
+        body = f'[package]\nname = "{os.path.basename(name)}"\n[dependencies]\n'
+        body += "".join(f'd{i} = {{ path = "{d}" }}\n' for i, d in enumerate(deps))
+        self._write(f"{name}/Cargo.toml", body)
+        self._write(f"{name}/src/lib.rs", source)
+        return os.path.join(self.root, name)
+
+    def _narrow(self, tested, universe, changed_rel):
+        kept = chk.narrow([(self.root, c) for c in tested], universe, [os.path.join(self.root, changed_rel)])
+        return [os.path.basename(crate) for _root, crate in kept]
+
+    def test_a_change_in_an_untested_crate_runs_only_its_users(self):
+        big = self._crate("d/big")
+        user = self._crate("d/user", deps=["../big"])
+        other = self._crate("d/other")
+        self.assertEqual(self._narrow([user, other], [big, user, other], "d/big/src/lib.rs"), ["user"])
+
+    def test_a_change_outside_every_crate_runs_everything(self):
+        other = self._crate("d/other")
+        self.assertEqual(self._narrow([other], [other], "d/loose/x.rs"), ["other"])
+
+    def test_a_file_read_across_crates_selects_the_reader(self):
+        relay = self._crate("d/relay")
+        reads = self._crate("d/reads", source='const A: &str = include_str!("../../relay/src/lib.rs");\n')
+        joins = self._crate("d/joins", source='let p = dir().join("../relay/certs/a.pem");\n')
+        whole = self._crate("d/whole", source='let r = Path::new(env!("CARGO_MANIFEST_DIR"))\n    .join("../..");\n')
+        alone = self._crate("d/alone", source='let s = x.starts_with("../");\n')
+        crates = [relay, reads, joins, whole, alone]
+        self.assertEqual(self._narrow(crates[1:], crates, "d/relay/src/lib.rs"), ["reads", "whole"])
+        self.assertEqual(self._narrow(crates[1:], crates, "d/relay/certs/a.pem"), ["joins", "whole"])
+
+    def test_a_virtual_workspace_follows_its_members_dependencies(self):
+        big = self._crate("d/big")
+        member = self._crate("d/space/crates/m", deps=["../../../big"])
+        self._write("d/space/Cargo.toml", '[workspace]\nmembers = ["crates/*"]\n')
+        space = os.path.join(self.root, "d/space")
+        self.assertEqual(self._narrow([space], [big, member], "d/big/src/lib.rs"), ["space"])
+
+
 if __name__ == "__main__":
     unittest.main()
