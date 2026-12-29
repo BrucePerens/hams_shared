@@ -4658,14 +4658,28 @@ Purpose: read a checker's command line. `argv` is a list of str (without the pro
 ### `[@ANCHOR: rust_impact:path_dependencies]` `path_dependencies(crate_dir)`
 
 Purpose: the directories a crate depends on by path. Reads `crate_dir/Cargo.toml` and returns the resolved absolute directories named by `path = ...` in `[dependencies]`, `[dev-dependencies]`,
-`[build-dependencies]`, their `[target.*]` forms, `[workspace.dependencies]` and `[patch.*]`. Returns None when the file cannot be read or parsed, or the Python has no `tomllib` (before 3.11): the caller checks the
+`[build-dependencies]`, their `[target.*]` forms, `[workspace.dependencies]` and `[patch.*]`, and the member directories its `[workspace]` lists (a virtual workspace has no dependencies of its own). Returns None when the file cannot be read or parsed, or the Python has no `tomllib` (before 3.11): the caller checks the
 crate. Reads one file; no side effects. Tests: `DependencyTests`.
 
-### `[@ANCHOR: rust_impact:select_crates]` `select_crates(crate_dirs, changed)`
+### `[@ANCHOR: rust_impact:outside_references]` `outside_references(crate_dir)`
+
+Purpose: the files a crate reads across its own boundary without a `path =` dependency. Returns the set of resolved paths outside `crate_dir` named by a relative string in its `.rs` files:
+`include_str!`, `include_bytes!`, `include!` and `#[path]` resolved from the source file, any other `"../..."` literal from the nearest manifest directory. A bare `".."` or `"../.."` counts only within
+three lines of `CARGO_MANIFEST_DIR` (then the crate reads the tree above it, and any change there selects it). Nested separate workspaces (fuzz crates) and `target/` are not read. Textual, so it can
+select too much; it cannot see a path built from parts. Tests: `NarrowTests` in `test_check_cargo_test.py`.
+
+### `[@ANCHOR: check_cargo_test:narrow]` `narrow(crate_dirs, universe, changed)`
+
+Purpose: which of `TEST_CRATES` (`(repo_root, crate_dir)` pairs) a `--changed` run tests. `universe` is every crate of the repositories, so a change in a crate that is not tested here (the relay,
+`ham_digital_modes`) is that crate's change and selects only the tested crates that depend on it or read its files. Until 2026-12-28 such a `.rs` file counted as "outside every crate" and ran all
+tested crates (3190 s of a 3554 s merge, hams_open #4690). A `.rs` file in no crate at all still runs everything. `changed` None selects all. Prints each skipped crate. Tests: `NarrowTests`.
+
+### `[@ANCHOR: rust_impact:select_crates]` `select_crates(crate_dirs, changed, references=False)`
 
 Purpose: decide which crates to check. `crate_dirs`: list of crate directories; `changed`: resolved changed paths or None. Returns `(selected, skipped)`: `selected` is a list of the given directories, `skipped` a list of
 `(directory, reason)`. A crate is selected when a changed path lies under it or under a directory it depends on by path (followed through those directories' manifests; cycles end), when a manifest cannot be read, or
-for every crate when a changed `.rs` file, `rust-toolchain*` file or `.cargo/` file lies outside every crate (it may be `include!`d or pin the toolchain). `changed` None selects all. Reads manifests only. Tests:
+for every crate when a changed `.rs` file, `rust-toolchain*` file or `.cargo/` file lies outside every crate (it may be `include!`d or pin the toolchain). `changed` None selects all. With
+`references` (the cargo test step) a change under anything in `outside_references` of a crate or its path dependencies selects it too; that reads their sources, otherwise only manifests are read. Tests:
 `SelectionTests` and `EndToEndTests` (a fake `cargo` records where it was started) in `test_rust_impact.py`.
 
 ## Pytest steps run by what changed (`pytest_impact.py`)
