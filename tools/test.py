@@ -2372,6 +2372,13 @@ def role_sql_for_test_user(user):
     """
 
 
+# The role the Odoo under test works as. Production's `odoo` role is not a superuser and cannot create databases or roles
+# (hams_com docs/runbooks/ODOO_DB_ROLE_DEMOTION.md), while a test box's `odoo` role is a superuser because this runner drops and
+# creates databases with it. So each test database is owned by this role and every later `odoo` session in that database starts as
+# it (`ALTER ROLE ... IN DATABASE ... SET role`). The cluster's existing roles are not changed.
+TEST_DB_ROLE = "hams_test_odoo"
+
+
 # [@ANCHOR: test:rebuild_db]
 def rebuild_db(db_name, redis_flush_db=None):
     # SQL here is built by string interpolation with no parameterization: `db_name` below is
@@ -2433,14 +2440,28 @@ def rebuild_db(db_name, redis_flush_db=None):
         if _RUN_CLEANUP
         else ""
     )
+    # The extensions production's provisioning creates as the postgres superuser before Odoo sees the database.
+    extension_sql = "".join(f"CREATE EXTENSION IF NOT EXISTS {name};\n" for name in infrastructure.ODOO_DATABASE_EXTENSIONS)
     sql_input = f"""
+DO $$
+BEGIN
+    CREATE ROLE {TEST_DB_ROLE} NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL;
+END $$;
+DO $$
+BEGIN
+    -- Provisioning makes the parking page's role as the postgres superuser; the Odoo role cannot, and hams_com grants to it.
+    CREATE ROLE {infrastructure.PARKING_DB_ROLE} NOLOGIN;
+EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL;
+END $$;
 SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = :'dbname';
 DROP DATABASE IF EXISTS "{db_name}" WITH (FORCE);
-CREATE DATABASE "{db_name}";
+CREATE DATABASE "{db_name}" OWNER {TEST_DB_ROLE};
 ALTER DATABASE "{db_name}" SET timezone TO 'UTC';
 {marker_sql}
 \\c "{db_name}"
-CREATE EXTENSION IF NOT EXISTS vector;
+{extension_sql}SELECT format('ALTER ROLE %I IN DATABASE %I SET role = %L', name, current_database(), '{TEST_DB_ROLE}')
+FROM (SELECT current_user::text AS name UNION SELECT rolname::text FROM pg_roles WHERE rolname = 'odoo') AS logins \\gexec
 """
     run_psql_script(psql_cmd, ["postgres", "-v", f"dbname={db_name}"], sql_input, f"rebuilding database {db_name}", env=env)
 

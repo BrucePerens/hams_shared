@@ -1657,6 +1657,13 @@ class or method matches nothing and Odoo exits 0. `results_before` is the number
 `run_cmd` records its status in `FailureExtractor.child_exit_status`; `finish_and_write()` then prints `TEST RUN FAILED: no tests ran` when no
 verdict exists (it used to print "No test failures or system crashes detected") and `Odoo exited with status N` for any non-zero status.
 
+### `[@ANCHOR: test:rebuild_db]` `TEST_DB_ROLE`: the role the Odoo under test works as
+
+Production's `odoo` role has no superuser, createdb or createrole. `rebuild_db()` creates the cluster role `hams_test_odoo` (no login, none
+of those rights) when missing, makes it the owner of the test database, creates the extensions provisioning creates for production as the
+superuser (and the cluster role `parking_ro`, which provisioning also makes), and sets `ALTER ROLE <login> IN DATABASE <db> SET role` for the invoking login and `odoo`. Sessions in other databases are not
+affected. A test that needs a cluster object made by an administrator (a role, a database) must get it from the harness.
+
 ### `[@ANCHOR: test:role_sql_for_test_user]` `role_sql_for_test_user(user)`
 
 Purpose: the psql script of the isolated run's role set-up: creates the `odoo` role and a superuser role named `user` (the invoking account, `SUDO_USER`,
