@@ -831,7 +831,7 @@ def verify_mirrors(transport, repos, root, info, log=print):
         if role not in info:
             continue
         found = mirror_problems(transport, repos[role], info[role]["sha"], mirror_dest(root, role),
-                                sub_exclude=("hams_shared",) if role == "hams_open" else (), log=log)
+                                sub_exclude=("hams_shared",) if role == "hams_open" and "hams_shared" in info else (), log=log)
         problems += [f"{role} {p}" for p in found]
     return problems
 
@@ -999,21 +999,34 @@ def ensure_node_modules(transport, shared_dir, log=print):
         log("[*] --remote: npm ci in the mirror failed; eslint-dependent steps will run here")
 
 
+def is_checkout_top(path):
+    """True when `path` is the top of a git checkout (hams_shared as a repository of its own), False for a directory inside one
+    (hams_shared as a plain directory of hams_open) or no checkout."""
+    top = subprocess.run(["git", "-C", path, "rev-parse", "--show-toplevel"], capture_output=True, text=True)
+    return top.returncode == 0 and os.path.realpath(top.stdout.strip()) == os.path.realpath(path)
+
+
 def sync_mirrors(transport, repos, root, log, force=False):
     """Bring the mirrors of every repository the steps read to the local run's trees (hams_com, hams_open, and hams_shared inside
-    hams_open): {role: {'sha', 'dirty'}}. `force` forgets what each mirror last received, so every one is rebuilt in full."""
+    hams_open): {role: {'sha', 'dirty'}}. `force` forgets what each mirror last received, so every one is rebuilt in full.
+    Where hams_shared is a plain directory of hams_open (`is_checkout_top` False) it is part of the hams_open mirror and has no
+    entry of its own; a hams_open mirror made while it was a submodule (a repository of its own there) is rebuilt in full once."""
     info = {}
+    shared = repos.get("hams_shared")
+    plain = bool(shared) and not is_checkout_top(shared)
     for role in ("hams_com", "hams_open"):
         path = repos.get(role)
         if path and os.path.isdir(path):
+            dest = shlex.quote(root + '/' + role)
             if force:
-                transport.run(f"rm -f {shlex.quote(root + '/' + role)}/.hams_lint_sync")
+                transport.run(f"rm -f {dest}/.hams_lint_sync")
+            elif plain and role == "hams_open":
+                transport.run(f"[ ! -e {dest}/hams_shared/.git ] || rm -f {dest}/.hams_lint_sync")
             info[role] = sync_repo(
                 transport, path, f"{root}/{role}",
-                sub_exclude=("hams_shared",) if role == "hams_open" else (), log=log, label=role,
+                sub_exclude=("hams_shared",) if role == "hams_open" and not plain else (), log=log, label=role,
             )
-    shared = repos.get("hams_shared")
-    if shared and "hams_open" in info:
+    if shared and "hams_open" in info and not plain:
         if force:
             transport.run(f"rm -f {shlex.quote(root)}/hams_open/hams_shared/.hams_lint_sync")
         info["hams_shared"] = sync_repo(transport, shared, f"{root}/hams_open/hams_shared", log=log, label="hams_shared")
@@ -1073,7 +1086,7 @@ def run_on_machine(name, machine, transport, repos, invocation_role, bundle, on_
     roots_args = " ".join(
         f"--bundle-root {role}={q(root + '/' + role if role != 'hams_shared' else root + '/hams_open/hams_shared')}"
         for role in ("hams_com", "hams_open", "hams_shared")
-        if role in info
+        if role in info or (role == "hams_shared" and "hams_open" in info)
     )
     command = (
         f"mkdir -p -m 700 {tmpdir} && cd {q(root)}/{invocation_role} && "
@@ -1231,7 +1244,8 @@ def repo_roles(repo_root, sibling_dir, shared_dir):
     is_open = os.path.exists(os.path.join(repo_root, "zero_sudo", "__manifest__.py"))
     roots = {"hams_open": repo_root, "hams_com": sibling_dir} if is_open else {"hams_com": repo_root, "hams_open": sibling_dir}
     top = subprocess.run(["git", "-C", shared_dir, "rev-parse", "--show-toplevel"], capture_output=True, text=True)
-    roots["hams_shared"] = top.stdout.strip() if top.returncode == 0 else None
+    # The directory itself, not git's top level: where hams_shared is a plain directory of hams_open, the top is hams_open.
+    roots["hams_shared"] = os.path.realpath(shared_dir) if top.returncode == 0 else None
     return roots, ("hams_open" if is_open else "hams_com")
 
 
