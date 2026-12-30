@@ -203,6 +203,13 @@ class ScanTreeTests(unittest.TestCase):
         gaps = crfta.scan_tree(self.tmp)
         self.assertEqual(gaps, {})
 
+    def test_the_hams_shared_directory_is_excluded_and_a_daemon_tools_directory_is_not(self):
+        body = f"fn helper(x: i32) -> i32 {{\n    {self._NONTRIVIAL_BODY}\n}}\n"
+        _write(os.path.join(self.tmp, "hams_shared", "tools", "hams_lint", "src", "main.rs"), body)
+        _write(os.path.join(self.tmp, "daemons", "relay", "tools", "probe", "src", "main.rs"), body)
+        _init_git_repo(self.tmp)
+        self.assertEqual(sorted(crfta.scan_tree(self.tmp)), ["daemons/relay/tools/probe/src/main.rs::helper"])
+
     def test_a_fuzz_directory_is_excluded(self):
         # Real gap found 2026-09-13: hams_local_relay's own `fuzz/fuzz_targets/
         # rtty_round_trip.rs` was flagged as needing a runtime anchor+test before this fix --
