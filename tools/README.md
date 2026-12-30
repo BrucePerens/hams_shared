@@ -1185,16 +1185,12 @@ See also the test class `SignalExitVerdictTests` in `test_test.py`, `OOMWatchdog
 
 ## The CI load gate (`wait_for_ci_load_to_subside`)
 
-Before a run takes a slot, `test.py` waits while the box is too busy to test on (tours and `url_open` tests fail on their own ten-second timeouts
-when the processors have no spare time). The signal is **CPU saturation**, not the load average. The one-minute load average counts every
-runnable and every uninterruptible task, so a box running hundreds of short-lived Chrome, PostgreSQL and test processes reads 25 to 50 on 32 cores while
-the processors are mostly idle (Bruce, 2026-11-08: a load average in the thirties is normal here); the old rule (cores x ratio, default 32) held runs
-back for nothing. The gate holds the run only while
+Before a run takes a slot, `test.py` waits while the box has no room (tours and `url_open` tests fail on their own ten-second timeouts when the
+processors have no spare time). The load average is not the signal (Bruce, 2026-11-08: a load average in the thirties is normal here). The gate holds
+the run only while
 
 * a GitHub Actions `Runner.Worker` process is running (unchanged), or
-* the processors are busy at or above `HAMS_CI_LOAD_GATE_CPU_BUSY_PERCENT` (default 92) over a 1 s window of `/proc/stat` AND the kernel's pressure-stall
-  figure `some avg10` in `/proc/pressure/cpu` is at or above `HAMS_CI_LOAD_GATE_PSI_PERCENT` (default 25). With one of the two unavailable the other decides
-  alone; with neither the box is not busy. Pressure is read first: below its limit no sampling window is needed and the gate costs one file read.
+* `host_pressure.hold` names a reason: too little idle processor time or memory (see "When the machine may take more work" below).
 
 `HAMS_CI_LOAD_GATE_RATIO` alone is IGNORED, with a loud warning (`legacy_load_gate_ratio`): it switched the gate to the legacy load-average rule (load average above cores x ratio) that Bruce rejected (a load average in the thirties is normal on the dev box) and overrode the CPU and pressure rule, so runs started from an old command line stalled. With `HAMS_CI_LOAD_GATE_LEGACY=1` as well the old rule applies in addition. `HAMS_CI_LOAD_GATE_TIMEOUT`
 (default 900 s) and `HAMS_SKIP_CI_LOAD_GATE=1` are unchanged. The gate runs per run, when the run reaches the head of the wait queue, not under a lock: with
@@ -6282,15 +6278,15 @@ Every class of the tools that is not a function, with its fields, who creates it
 | `environ` | `os.environ if environ is None else environ` | Environment mapping used to find the lock, queue and cache directories; `os.environ` by default. |
 | `path` | `lock_path(self.environ)` | The lock file path from `lock_path`. |
 | `qdir` | `queue_dir(self.environ)` | The queue directory used to order waiting runs. |
-| `slots` | `total_slot_count(self.environ) if slots is None el` | Total number of slots including burst slots; the `slots` argument, or `total_slot_count`. |
-| `base` | `slot_count(self.environ) if slots is None else slo` | Number of normal slots, 1 to `base` always start; a caller that names `slots` has no burst. |
+| `slots` | `slot_count(self.environ) if slots is None else slo` | Number of slot files; the `slots` argument, or `slot_count`. |
+| `need_gb` | `UNKNOWN_STEP_GB` | Memory in GiB this run reserves at admission. |
 | `fd` | `None` | Open file descriptor holding the flock, `None` when nothing is held. |
 | `slot` | `None` | Slot number taken, `None` before acquire. |
 | `ticket` | `None` | FIFO queue ticket from `lock_queue`, `None` until `acquire` has queued. |
 
-**Methods.** `__init__(self, environ=None, slots=None)`; `_lock_slot(self, slot)`; `_try_flock(self)`; `_try_burst(self, headroom=None, now=time.time)`; `acquire(self, info, timeout=None, out=print, report_every=30.0, poll=1.5, sleep=`; `release(self)`.
+**Methods.** `__init__(self, environ=None, slots=None)`; `_lock_slot(self, slot)`; `_try_flock(self)`; `_try_admit(self, hold=host_pressure.hold, now=time.time)`; `acquire(self, info, timeout=None, out=print, report_every=30.0, poll=1.5, sleep=`; `release(self)`.
 
-**Notes.** Slot files are opened non-inheritable, so lint steps never hold the lock. A crashed run releases its flock when the process ends. Waiters poll; burst admission is spaced under its own flock.
+**Notes.** Slot files are opened non-inheritable, so lint steps never hold the lock. A crashed run releases its flock when the process ends. Waiters poll.
 
 
 ### `Probe` [@ANCHOR: lint_remote:lint_remote_probe_class]
