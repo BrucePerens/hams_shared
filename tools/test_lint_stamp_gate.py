@@ -123,6 +123,23 @@ class StampTextTests(unittest.TestCase):
             plain = os.path.join(real, "tools", "run_linters.py")
             self.assertEqual(run_linters.invocation_root(plain), real)
 
+    def test_a_run_started_in_a_plain_hams_shared_directory_is_rooted_at_the_repository_that_holds_it(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folded = os.path.join(directory, "hams_open")  # hams_shared folded in: an ordinary directory, no .git of its own
+            os.makedirs(os.path.join(folded, "hams_shared", "tools"))
+            os.makedirs(os.path.join(folded, ".git"))
+            self.assertEqual(run_linters.invocation_root(os.path.join(folded, "hams_shared", "tools", "run_linters.py")), folded)
+            submodule = os.path.join(directory, "old", "hams_open")  # a submodule or worktree: its own .git file
+            os.makedirs(os.path.join(submodule, "hams_shared", "tools"))
+            os.makedirs(os.path.join(submodule, ".git"))
+            with open(os.path.join(submodule, "hams_shared", ".git"), "w") as out:
+                out.write("gitdir: ../.git/modules/hams_shared\n")
+            self.assertEqual(run_linters.invocation_root(os.path.join(submodule, "hams_shared", "tools", "run_linters.py")),
+                             os.path.join(submodule, "hams_shared"))
+            export = os.path.join(directory, "export", "hams_shared")  # no repository at all (a tarball): unchanged
+            os.makedirs(os.path.join(export, "tools"))
+            self.assertEqual(run_linters.invocation_root(os.path.join(export, "tools", "run_linters.py")), export)
+
     def test_a_linked_hams_shared_is_not_stamped_by_a_run_that_never_scanned_it(self):
         with tempfile.TemporaryDirectory() as directory:
             real = os.path.realpath(os.path.join(directory, "main", "hams_shared"))
