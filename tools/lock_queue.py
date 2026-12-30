@@ -202,7 +202,7 @@ def release_ticket(qdir, name):
 
 
 # [@ANCHOR: lock_queue:write_holder]
-def write_holder(qdir, info, pid=None, now=time.time, slot=None, ticket=None, phase=None):
+def write_holder(qdir, info, pid=None, now=time.time, slot=None, ticket=None, phase=None, reserve_gb=None):
     """Record that this process holds the lock; returns the record name (or None on failure,
     which must never stop a test run). `slot` (the slot number held), `ticket` (the queue
     ticket the run waited with) and `phase` (``"preflight"`` while the run does its pre-flight checks in the slot,
@@ -223,6 +223,8 @@ def write_holder(qdir, info, pid=None, now=time.time, slot=None, ticket=None, ph
             record["ticket"] = ticket
         if phase:
             record["phase"] = phase
+        if reserve_gb:
+            record["reserve_gb"] = reserve_gb
         _write_atomic(qdir, name, record)
         return name
     except OSError:

@@ -33,17 +33,9 @@ fails, and each run takes 20-40 minutes instead of 5. So heavy runs queue:
     other runs either when its known durations total at most HAMS_LINT_RESIDUE_SECONDS (default 240): it
     waits only for the load gate. `local_busy` is that decision; `claim` keeps two runs on this machine from picking the same
     idle machine at the same moment (an flock per machine, held while the run's share is executing).
-  * SLOTS (2026-11-08). The dev box has 32 cores and 125 GB: it is the primary lint runner and lets several heavy runs go at
-    once, side by side. `slot_count` is the number of runs (HAMS_LINT_SLOTS, else the machine's `lint_slots` in
-    lint_machines.json, else 1: the small remote machines keep one). Slot 1 is the lock file above; slot K is
-    `run.lock.slot-K`. The FIFO queue stays one line in front of all slots (lock_queue.py `slots`), the holder records name
-    their slot, and a run in slot K gets its own Cargo target directory (lint_cache.cargo_target_dir adds `-sK`) and its
-    own TMPDIR (slots above 1: `<TMPDIR>/s<K>`), so concurrent runs never share a build directory or a scratch file. The load gate still applies to every
-    run, and runs under slots go on at `nice` 10 so a saturated box stays usable.
-  * BURST SLOTS (2026-11-08). Four runs left the 32-thread box at 5 to 10 % CPU while fifteen agents queued (a run's longest step is serial, so it uses
-    about two cores; 75 of 142 measured runs waited for a slot). `burst_slot_count` (`lint_burst_slots`, the dev box 8) are extra slots, taken
-    only while the processors are mostly idle (`burst_headroom`: under 60 % busy, under 10 % stall, 24 GiB free) and one every 20 s, so a
-    burst never starts a stampede. The base slots and the load gate are unchanged.
+  * SCHEDULER (2026-12-29). No fixed number of runs. The next queued run starts when the machine has room (`host_pressure`: over 10 % idle
+    for the last minute, memory not under pressure) and its recorded memory peak fits, at least 30 s after the last start; merge checks go
+    ahead of agents' runs (`RunLock._try_admit`). Each running run holds a slot file whose number names its Cargo target directory and TMPDIR.
   * OVERRIDES. HAMS_LINT_NO_LOCK=1 (CI, a machine that is used by one run at a time) takes no lock;
     the gate has its own switch above. The holder exports HAMS_LINT_LOCK_HELD so the runs it
     starts itself (tests that call run_linters.py) never queue behind their own parent.
@@ -58,6 +50,7 @@ import statistics
 import sys
 import time
 
+import host_pressure
 import lock_queue
 import runner_slots
 
@@ -82,6 +75,11 @@ def lock_path(environ=None):
 SLOTS_ENV = "HAMS_LINT_SLOTS"
 SLOT_ENV = "HAMS_LINT_SLOT"
 SLOT_NICE = 10
+# No fixed number of runs (Bruce, 2026-12-29): slot numbers only name each run's Cargo and temporary directory; admission decides.
+MAX_RUNS = 64
+SPACING_SECONDS = 30.0
+UNKNOWN_STEP_GB = 1.0
+MERGE_MARK = "[merge] "
 MACHINES_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "lint_machines.json")
 
 
@@ -100,23 +98,11 @@ def slots_files(environ=None):
     return [SLOTS_FILE, os.path.join(home, ".config", "hams-lint", "slots")]
 
 
-# [@ANCHOR: lint_lock:jobs_per_slot]
-def jobs_per_slot(cpu_count, slots):
-    """Parallel steps (`-j`) one run starts on a machine with `slots` lint slots: half the CPUs for a lone run; with several slots three quarters of the
-    CPUs divided by the slots, at least 2. 32 CPUs over 4 slots is 6 each (it was 4: the longest steps of a run are single processes or four-worker
-    pytest runs, so a run keeps about two cores busy, and the fifth heavy step of a hams_shared run waited for a free job while the machine idled: 445 s
-    wall against a 225 s longest step, 2026-11-08). The runs are niced and a run starts only when the processors are not saturated, so more jobs
-    per run do not take the machine from the others. Full entry: tools/README.md."""
-    cpus = int(cpu_count)
-    half = max(1, cpus // 2)
-    return half if slots <= 1 else max(2, (cpus * 3 // 4) // slots)
-
-
 # [@ANCHOR: lint_lock:slot_count]
 def slot_count(environ=None, machines_file=None):
     """How many heavy lint runs this machine lets go at once: HAMS_LINT_SLOTS, else the first line of the setting file (`slots_files`), else `lint_slots` of this machine's entry in
-    lint_machines.json (the entry lint_cache.machine_name picks), else 1. A value that is not a whole number from 1 to
-    runner_slots.MAX_SLOTS is ignored (a typo must not stop the lint, and one slot is the safe answer). Full entry: tools/README.md."""
+    lint_machines.json (the entry lint_cache.machine_name picks), else MAX_RUNS (no fixed limit: admission decides). A value that is not a
+    whole number from 1 to runner_slots.MAX_SLOTS means one run (a typo must not stop the lint, and one is the safe answer). Full entry: tools/README.md."""
     environ = os.environ if environ is None else environ
     if environ.get(SLOTS_ENV):
         try:
@@ -139,88 +125,31 @@ def slot_count(environ=None, machines_file=None):
         name = lint_cache.machine_name(environ, machines_file)
         with open(machines_file or MACHINES_FILE, encoding="utf-8") as handle:
             entry = json.load(handle).get("machines", {}).get(name, {})
-        return runner_slots.parse_slot_count(entry.get("lint_slots", 1), "lint_slots")
-    except (OSError, ValueError, AttributeError, runner_slots.SlotConfigError):
+        return runner_slots.parse_slot_count(entry["lint_slots"], "lint_slots") if "lint_slots" in entry else MAX_RUNS
+    except runner_slots.SlotConfigError:
         return 1
+    except (OSError, ValueError, AttributeError):
+        return MAX_RUNS
 
 
-BURST_ENV = "HAMS_LINT_BURST_SLOTS"
-DEFAULT_BURST_BUSY_PERCENT = 60.0
-DEFAULT_BURST_PSI_PERCENT = 10.0
 DEFAULT_BURST_MIN_MEM_GB = 24.0
 DEFAULT_BURST_SPACING_SECONDS = 20.0
 
 
-# [@ANCHOR: lint_lock:burst_slot_count]
-def burst_slot_count(environ=None, machines_file=None):
-    """How many EXTRA lint slots this machine opens while it has spare processors: HAMS_LINT_BURST_SLOTS, else `lint_burst_slots` of this
-    machine's entry in lint_machines.json, else 0 (no burst). The base slots (`slot_count`) always start under the load gate; a burst slot starts
-    only when `burst_headroom` says the machine is mostly idle. The sum with `slot_count` is cut to runner_slots.MAX_SLOTS; a bad value is 0 (a
-    typo must not add runs). Full entry: tools/README.md."""
-    environ = os.environ if environ is None else environ
-    base = slot_count(environ, machines_file)
-    value = environ.get(BURST_ENV)
-    if value is None:
-        try:
-            import lint_cache
-
-            name = lint_cache.machine_name(environ, machines_file)
-            with open(machines_file or MACHINES_FILE, encoding="utf-8") as handle:
-                value = json.load(handle).get("machines", {}).get(name, {}).get("lint_burst_slots", 0)
-        except (OSError, ValueError, AttributeError):
-            return 0
-    cleaned = str(value).strip()
-    if not re.fullmatch(r"[0-9]+", cleaned):
-        return 0
-    return max(0, min(int(cleaned), runner_slots.MAX_SLOTS - base))
-
-
-# [@ANCHOR: lint_lock:total_slot_count]
-def total_slot_count(environ=None, machines_file=None):
-    """Base slots plus burst slots: the most heavy lint runs that can be live at once. The FIFO queue, the status lines and the batch coalescer
-    count this many; only `RunLock` tells the two kinds apart. Full entry: tools/README.md."""
-    return slot_count(environ, machines_file) + burst_slot_count(environ, machines_file)
-
-
 # [@ANCHOR: lint_lock:burst_limits]
 def burst_limits(environ=None):
-    """(busy percent, pressure percent, minimum available GiB, spacing seconds) a burst slot needs: HAMS_LINT_BURST_BUSY_PERCENT (60),
-    HAMS_LINT_BURST_PSI_PERCENT (10), HAMS_LINT_BURST_MIN_MEM_GB (24), HAMS_LINT_BURST_SPACING_SECONDS (20)."""
+    """(minimum available GiB, spacing seconds) an extra worker or batch needs: HAMS_LINT_BURST_MIN_MEM_GB (24), HAMS_LINT_BURST_SPACING_SECONDS (20)."""
     environ = os.environ if environ is None else environ
-    return (_finite(environ.get("HAMS_LINT_BURST_BUSY_PERCENT"), DEFAULT_BURST_BUSY_PERCENT),
-            _finite(environ.get("HAMS_LINT_BURST_PSI_PERCENT"), DEFAULT_BURST_PSI_PERCENT),
-            _finite(environ.get("HAMS_LINT_BURST_MIN_MEM_GB"), DEFAULT_BURST_MIN_MEM_GB),
+    return (_finite(environ.get("HAMS_LINT_BURST_MIN_MEM_GB"), DEFAULT_BURST_MIN_MEM_GB),
             _finite(environ.get("HAMS_LINT_BURST_SPACING_SECONDS"), DEFAULT_BURST_SPACING_SECONDS))
 
 
-# [@ANCHOR: lint_lock:mem_available_gb]
-def mem_available_gb(path="/proc/meminfo"):
-    """MemAvailable of the machine in GiB, None when it cannot be read."""
-    try:
-        with open(path, encoding="utf-8") as handle:
-            for line in handle:
-                if line.startswith("MemAvailable:"):
-                    return int(line.split()[1]) / (1024.0 * 1024.0)
-    except (OSError, ValueError, IndexError):
-        pass
-    return None
-
-
 # [@ANCHOR: lint_lock:burst_headroom]
-def burst_headroom(busy, psi, mem_gb, busy_limit, psi_limit, min_mem_gb):
-    """(ok, reason): True when one more heavy run would find spare processors and memory: the processors are busy less than `busy_limit` percent AND
-    tasks waited for them less than `psi_limit` percent of the last 10 s AND at least `min_mem_gb` GiB are available. This is stricter than the
-    saturation gate on purpose: the base slots start whenever the box is not saturated, a burst slot only when it is mostly idle. A signal that
-    cannot be measured (None) refuses: nothing is added blind. Pure. Full entry: tools/README.md."""
-    if busy is None or psi is None or mem_gb is None:
-        return False, "the processor or memory load cannot be measured"
-    if busy >= busy_limit:
-        return False, "the processors are %.0f%% busy (burst limit %.0f%%)" % (busy, busy_limit)
-    if psi >= psi_limit:
-        return False, "tasks waited for a processor %.0f%% of the last 10 s (burst limit %.0f%%)" % (psi, psi_limit)
-    if mem_gb < min_mem_gb:
-        return False, "%.0f GiB of memory available (burst needs %.0f)" % (mem_gb, min_mem_gb)
-    return True, "the processors are %.0f%% busy, %.0f GiB free" % (busy, mem_gb)
+def burst_headroom(environ=None, hold=host_pressure.hold):
+    """(ok, reason): may one more worker or batch start: the gate's own rule (`host_pressure`), with the burst memory floor,
+    and nothing added when it cannot be measured. Full entry: tools/README.md."""
+    why = hold(environ, min_mem_gb=burst_limits(environ)[0], require=True)
+    return not why, why or "the processors and memory have room"
 
 
 # [@ANCHOR: lint_lock:slot_lock_path]
@@ -340,9 +269,8 @@ class RunLock:
         self.environ = os.environ if environ is None else environ
         self.path = lock_path(self.environ)
         self.qdir = queue_dir(self.environ)
-        self.slots = total_slot_count(self.environ) if slots is None else slots
-        # Slots 1..base always start; base+1..slots are burst slots (see `_try_burst`). A caller that names `slots` has no burst.
-        self.base = slot_count(self.environ) if slots is None else slots
+        self.slots = slot_count(self.environ) if slots is None else slots
+        self.need_gb = UNKNOWN_STEP_GB
         self.fd = None
         self.slot = None
         self.ticket = None
@@ -360,49 +288,53 @@ class RunLock:
 
     # [@ANCHOR: lint_lock:run_lock_try_flock]
     def _try_flock(self):
-        """One non-blocking pass over the slot files, lowest first; keeps the first one it locks open in self.fd. The base slots come first
-        and need nothing; a burst slot is taken only with headroom (`_try_burst`)."""
-        for slot in range(1, self.base + 1):
-            if self._lock_slot(slot):
-                return True
-        return self.slots > self.base and self._try_burst()
+        """One non-blocking pass over the slot files, lowest first; keeps the first one it locks open in self.fd."""
+        return any(self._lock_slot(slot) for slot in range(1, self.slots + 1))
 
-    def _try_burst(self, headroom=None, now=time.time):
-        """[@ANCHOR: lint_lock:try_burst] Take a free burst slot when the machine is mostly idle and no other run took one in the last HAMS_LINT_BURST_SPACING_SECONDS: a run that just
-        started has not yet loaded the processors, so without the spacing a queue of waiters would all see an idle box and start together. The check and
-        the stamp happen under an flock of their own (`burst.admit`); a waiter that cannot get it simply tries again at its next poll."""
-        busy_limit, psi_limit, min_mem, spacing = burst_limits(self.environ)
-        stamp = os.path.join(cache_dir(self.environ), "burst.admit")
+    # [@ANCHOR: lint_lock:try_admit]
+    def _try_admit(self, hold=host_pressure.hold, now=time.time):
+        """The scheduler of every heavy run, merge checks and agents' alike. With no run on this machine one starts at once. Else: it must be
+        this waiter's turn (merge checks first, then arrival), the last start at least SPACING_SECONDS ago, the machine must have room
+        (`host_pressure.hold`), and this run's recorded memory peak must fit beside what the running ones have yet to take.
+        HAMS_LINT_SCHEDULER=off leaves only the slot cap (tests). Full entry: tools/README.md."""
+        if self.environ.get("HAMS_LINT_SCHEDULER") == "off":
+            return self._try_flock()
+        stamp = os.path.join(cache_dir(self.environ), "admit")
         fd = os.open(stamp, os.O_CREAT | os.O_RDWR, 0o666)
         try:
             try:
                 fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except OSError:
                 return False
-            info = os.fstat(fd)
-            if info.st_size and now() - info.st_mtime < spacing:  # an empty file is one nobody has stamped yet
+            holders = lock_queue.read_holders(self.qdir)
+            running = {h.get("ticket") for h in holders}
+            waiting = [t for t in lock_queue.live_tickets(self.qdir, clean=False) if t["name"] not in running]
+            waiting.sort(key=lambda t: (not t["info"].startswith(MERGE_MARK), t["seq"]))
+            if waiting and waiting[0]["pid"] != os.getpid():
                 return False
-            if headroom is None:
-                ok, _why = burst_headroom(cpu_busy_percent(0.5), cpu_stall(), mem_available_gb(), busy_limit, psi_limit, min_mem)
-            else:
-                ok = headroom()
-            if not ok:
+            if holders:
+                info = os.fstat(fd)
+                if info.st_size and now() - info.st_mtime < SPACING_SECONDS:
+                    return False
+                unused = sum(max(0.0, h.get("reserve_gb", 0.0) - host_pressure.tree_rss_gb(h["pid"])) for h in holders)
+                if hold(self.environ, min_mem_gb=host_pressure.limits(self.environ)[2] + unused + self.need_gb):
+                    return False
+            if not self._try_flock():
                 return False
-            for slot in range(self.base + 1, self.slots + 1):
-                if self._lock_slot(slot):
-                    os.pwrite(fd, b"1", 0)
-                    os.utime(fd)
-                    return True
-            return False
+            os.pwrite(fd, b"1", 0)
+            os.utime(fd)
+            return True
         finally:
             os.close(fd)
 
     # [@ANCHOR: lint_lock:run_lock_acquire]
     def acquire(self, info, timeout=None, out=print, report_every=30.0, poll=1.5, sleep=time.sleep, now=time.time):
         os.makedirs(os.path.dirname(self.path), exist_ok=True)
+        if self.environ.get("HAMS_RUN_PRIORITY") == "merge":
+            info = MERGE_MARK + info
         status, ticket = lock_queue.acquire(
             self.qdir,
-            self._try_flock,
+            self._try_admit,
             info=info,
             timeout=timeout,
             poll=poll,
@@ -415,10 +347,7 @@ class RunLock:
         if status != lock_queue.ACQUIRED:
             return False
         self.ticket = ticket
-        if self.slots > 1:
-            lock_queue.write_holder(self.qdir, info, slot=self.slot, ticket=ticket)
-        else:
-            lock_queue.write_holder(self.qdir, info)
+        lock_queue.write_holder(self.qdir, info, slot=self.slot, ticket=ticket, reserve_gb=round(self.need_gb, 2))
         # Runs started by this one (tests that call run_linters.py) must not queue behind us.
         os.environ[HELD_ENV] = str(os.getpid())
         os.environ[SLOT_ENV] = str(self.slot)
@@ -487,7 +416,6 @@ def local_busy(environ=None, loadavg=None, cpu_count=None, qdir=None, slots=None
     machine). Takes no lock; reads the queue only."""
     environ = os.environ if environ is None else environ
     qdir = qdir or queue_dir(environ)
-    burst = burst_slot_count(environ) if slots is None else 0
     slots = slot_count(environ) if slots is None else slots
     tickets = lock_queue.live_tickets(qdir, clean=False)
     holders = lock_queue.read_holders(qdir)
@@ -499,10 +427,6 @@ def local_busy(environ=None, loadavg=None, cpu_count=None, qdir=None, slots=None
         running_pids = {h.get("pid") for h in holders}  # a holder written by an older checkout names no ticket
         waiting = [t for t in tickets if t["name"] not in running and t["pid"] not in running_pids]
         if len(holders) >= slots:
-            if burst and len(holders) < slots + burst and not waiting:
-                ok, _why = burst_headroom(cpu_busy_percent(0.5), cpu_stall(), mem_available_gb(), *burst_limits(environ)[:3])
-                if ok:
-                    return False, "the base slots are busy but the processors are mostly idle: a burst slot opens (%d of %d running)" % (len(holders), slots + burst)
             return True, "all %d lint slots are busy here (%d waiting)" % (slots, len(waiting))
         if waiting:
             return True, "%d lint run(s) wait for a slot here (%d of %d slots running)" % (len(waiting), len(holders), slots)
@@ -596,7 +520,7 @@ def claimed(machines, environ=None):
 def status_lines(environ=None):
     """For `--lock-status`: the holder and the queue."""
     qdir = queue_dir(environ)
-    return lock_queue.describe_queue(qdir, slots=total_slot_count(environ))
+    return lock_queue.describe_queue(qdir, slots=slot_count(environ))
 
 
 # [@ANCHOR: lint_lock:load_limit]
@@ -638,103 +562,27 @@ def load_timeout(environ=None, override=None):
     return DEFAULT_LOAD_TIMEOUT_SECONDS
 
 
-PSI_CPU = "/proc/pressure/cpu"
-# The same two signals and limits as test.py's CI load gate (#438, `evaluate_cpu_saturation_gate`): a box is saturated only when the
-# processors are busy AND runnable tasks waited for them. test.py is too large to import here, so the few lines are repeated.
-DEFAULT_BUSY_PERCENT = 92.0
-DEFAULT_PSI_PERCENT = 25.0
-SAMPLE_SECONDS = 1.0
-
-
-# [@ANCHOR: lint_lock:cpu_stall]
-def cpu_stall(path=PSI_CPU):
-    """The measured CPU stall of this machine: `some avg10` of /proc/pressure/cpu, the percentage of the last ten seconds in which at
-    least one runnable task waited for a CPU. None when the kernel does not provide it. Unlike the load average (86 on the 32-thread dev box
-    at 18 % stall, 2026-11-08: it counts every runnable or disk-waiting task, niced cargo builds included) it says whether more work would
-    only wait. Full entry: tools/README.md."""
-    try:
-        with open(path, encoding="utf-8") as handle:
-            for line in handle:
-                if line.startswith("some "):
-                    for field in line.split()[1:]:
-                        if field.startswith("avg10="):
-                            value = float(field[len("avg10="):])
-                            return value if math.isfinite(value) else None
-    except (OSError, ValueError):
-        pass
-    return None
-
-
-# [@ANCHOR: lint_lock:cpu_busy_percent]
-def cpu_busy_percent(window=SAMPLE_SECONDS, path="/proc/stat", sleep=time.sleep):
-    """The processors' busy percentage (0 to 100) over `window` seconds from two samples of the first line of /proc/stat (everything but idle and
-    iowait is busy, guest time is already inside user and nice). None when the file cannot be read or the counters did not move. Full entry: tools/README.md."""
-    def sample():
-        try:
-            with open(path, encoding="utf-8") as handle:
-                fields = handle.readline().split()
-            values = [int(v) for v in fields[1:9]]
-        except (OSError, ValueError):
-            return None
-        if fields[:1] != ["cpu"] or len(values) < 5:
-            return None
-        total = sum(values)
-        return total - values[3] - values[4], total
-
-    first = sample()
-    sleep(window)
-    second = sample()
-    if first is None or second is None or second[1] <= first[1]:
-        return None
-    return max(0.0, min(100.0, 100.0 * (second[0] - first[0]) / (second[1] - first[1])))
-
-
-# [@ANCHOR: lint_lock:saturation_limits]
-def saturation_limits(environ=None):
-    """(busy percent, pressure percent) limits: HAMS_CI_LOAD_GATE_CPU_BUSY_PERCENT (92) and HAMS_CI_LOAD_GATE_PSI_PERCENT (25), the names test.py uses."""
-    environ = os.environ if environ is None else environ
-    return (_finite(environ.get("HAMS_CI_LOAD_GATE_CPU_BUSY_PERCENT"), DEFAULT_BUSY_PERCENT),
-            _finite(environ.get("HAMS_CI_LOAD_GATE_PSI_PERCENT"), DEFAULT_PSI_PERCENT))
-
-
-# [@ANCHOR: lint_lock:saturated]
-def saturated(busy, psi, busy_limit, psi_limit):
-    """(is_saturated, reason). With both signals the box is saturated only when BOTH are at or above their limits (a full box that keeps up is
-    fine; waiting tasks on idle processors are the many-short-processes case the load average mistakes for load); with one missing the other
-    decides alone; with neither it is not saturated. Pure. Full entry: tools/README.md."""
-    signals = []
-    if busy is not None:
-        signals.append((busy >= busy_limit, "the processors are %.0f%% busy (limit %.0f%%)" % (busy, busy_limit)))
-    if psi is not None:
-        signals.append((psi >= psi_limit, "tasks waited for a processor %.0f%% of the last 10 s (limit %.0f%%)" % (psi, psi_limit)))
-    if signals and all(flag for flag, _ in signals):
-        return True, "the processors are saturated: " + " and ".join(text for _, text in signals)
-    return False, ""
-
-
-# [@ANCHOR: lint_lock:wait_for_stall]
-def wait_for_stall(timeout, environ=None, busy=cpu_busy_percent, psi=cpu_stall, sleep=time.sleep, now=time.monotonic, out=print):
-    """Block until the processors are not saturated (`saturated`). True when the run may start (also at once when HAMS_SKIP_CI_LOAD_GATE=1 or
-    nothing can be measured), False after `timeout` seconds (it prints why). Polls every 15 s. Full entry: tools/README.md."""
+# [@ANCHOR: lint_lock:wait_for_room]
+def wait_for_room(timeout, environ=None, hold=host_pressure.hold, sleep=time.sleep, now=time.monotonic, out=print):
+    """Block while `host_pressure.hold` (test.py's rule too) says the machine has no room. True when the run may start (also at once when
+    HAMS_SKIP_CI_LOAD_GATE=1), False after `timeout` seconds (it prints why). Polls every 15 s. Full entry: tools/README.md."""
     environ = os.environ if environ is None else environ
     if environ.get("HAMS_SKIP_CI_LOAD_GATE") == "1":
         out("[*] Skipping the lint load gate (HAMS_SKIP_CI_LOAD_GATE=1).")
         return True
-    busy_limit, psi_limit = saturation_limits(environ)
-    full, why = saturated(busy(), psi(), busy_limit, psi_limit)
-    if not full:
+    why = hold(environ)
+    if not why:
         return True
     deadline = now() + timeout
-    out("[*] %s: waiting up to %d s for it to ease (the same gate as test.py; HAMS_CI_LOAD_GATE_CPU_BUSY_PERCENT / _PSI_PERCENT change it, "
-        "HAMS_SKIP_CI_LOAD_GATE=1 skips it)." % (why[0].upper() + why[1:], int(timeout)))
+    out("[*] No room to start: %s. Waiting up to %d s (HAMS_SKIP_CI_LOAD_GATE=1 skips this)." % (why, int(timeout)))
     while now() < deadline:
         sleep(min(POLL_SECONDS, max(0.0, deadline - now())))
-        full, why = saturated(busy(), psi(), busy_limit, psi_limit)
-        if not full:
-            out("[*] The processors have spare time: starting.")
+        why = hold(environ)
+        if not why:
+            out("[*] There is room now: starting.")
             return True
-    out("ERROR: %s after %d s. Not starting a heavy lint run: its timing tests would fail for contention, not for code. Run again when the "
-        "box is quieter, raise --load-timeout, or set HAMS_SKIP_CI_LOAD_GATE=1." % (why, int(timeout)))
+    out("ERROR: %s after %d s. Not starting a heavy lint run. Run again later, raise --load-timeout, or set HAMS_SKIP_CI_LOAD_GATE=1."
+        % (why, int(timeout)))
     return False
 
 
@@ -776,20 +624,48 @@ def wait_for_load(limit, timeout, environ=None, loadavg=None, sleep=time.sleep, 
 
 
 # [@ANCHOR: lint_lock:gate]
-def gate(environ, load_limit_override=None, load_timeout_override=None, out=print, stall=cpu_stall, measurable_busy=lambda: os.path.exists("/proc/stat")):
-    """The load gate of a heavy lint run: the measured CPU saturation (`wait_for_stall`, test.py's rule) when it can be measured and nobody set a load
-    limit explicitly (`--load-limit`, HAMS_LINT_LOAD_LIMIT, HAMS_CI_LOAD_GATE_RATIO), else the 1-minute load average against
-    `load_limit`, as before. True when the run may start. Full entry: tools/README.md."""
+def gate(environ, load_limit_override=None, load_timeout_override=None, out=print, hold=host_pressure.hold):
+    """The gate of a heavy lint run: idle processor time and memory (`wait_for_room`), unless somebody set a load limit explicitly
+    (`--load-limit`, HAMS_LINT_LOAD_LIMIT, HAMS_CI_LOAD_GATE_RATIO): then the 1-minute load average against `load_limit`. Full entry: tools/README.md."""
     explicit = (load_limit_override is not None or environ.get("HAMS_LINT_LOAD_LIMIT") or environ.get("HAMS_CI_LOAD_GATE_RATIO"))
     timeout = load_timeout(environ, load_timeout_override)
-    if not explicit and (stall() is not None or measurable_busy()):
-        return wait_for_stall(timeout, environ=environ, psi=stall, out=out)
+    if not explicit:
+        return wait_for_room(timeout, environ=environ, hold=hold, out=out)
     return wait_for_load(load_limit(environ, override=load_limit_override), timeout, environ=environ, out=out)
+
+
+# [@ANCHOR: lint_lock:run_need_gb]
+def run_need_gb(pending_names, peaks, jobs):
+    """GiB to reserve for a run: the `jobs` largest recorded step peaks side by side (a step never measured counts UNKNOWN_STEP_GB)."""
+    sizes = sorted((peaks.get(name, UNKNOWN_STEP_GB) for name in pending_names), reverse=True)
+    return max(UNKNOWN_STEP_GB, sum(sizes[:max(1, jobs)]))
+
+
+# [@ANCHOR: lint_lock:known_peaks]
+def known_peaks(directory=None):
+    """step name -> largest recorded peak memory in GiB, over every cache file of this user."""
+    directory = directory or cache_dir()
+    peaks = {}
+    try:
+        names = os.listdir(directory)
+    except OSError:
+        return {}
+    for name in names:
+        if not name.endswith(".json"):
+            continue
+        try:
+            with open(os.path.join(directory, name), encoding="utf-8") as handle:
+                data = json.load(handle).get("peak_gb", {})
+            for step, value in data.items():
+                peaks[step] = max(peaks.get(step, 0.0), _finite(value, 0.0))
+        except (OSError, ValueError, AttributeError):
+            continue
+    return peaks
 
 
 # [@ANCHOR: lint_lock:begin_heavy_run]
 def begin_heavy_run(environ, pending_names, durations, worktree, command, lock_timeout=None,
-                    load_limit_override=None, load_timeout_override=None, out=print, residue=False):
+                    load_limit_override=None, load_timeout_override=None, out=print, residue=False, need_gb=UNKNOWN_STEP_GB):
     """Everything run_linters.py does before it starts steps. Returns (ok, RunLock or None); on
     not ok the caller exits with EXIT_TEMPFAIL after printing what `out` received.
 
@@ -807,10 +683,12 @@ def begin_heavy_run(environ, pending_names, durations, worktree, command, lock_t
             out("[*] lint lock not needed: " + reason)
         return True, None
     lock = RunLock(environ)
+    lock.need_gb = need_gb
     if not lock.acquire(describe_info(worktree, command), timeout=lock_timeout, out=out):
         out("ERROR: gave up waiting for the lint run lock after %g s (%s)." % (lock_timeout, lock.path))
         return False, None
-    if not gate(environ, load_limit_override, load_timeout_override, out=out):
+    explicit = load_limit_override is not None or environ.get("HAMS_LINT_LOAD_LIMIT") or environ.get("HAMS_CI_LOAD_GATE_RATIO")
+    if explicit and not gate(environ, load_limit_override, load_timeout_override, out=out):
         lock.release()
         return False, None
     return True, lock

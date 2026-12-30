@@ -48,6 +48,7 @@ if "--mcp" in sys.argv:
         _orig_print(*args, **kwargs)
     builtins.print = _mcp_print
 
+import host_pressure
 import host_requirements
 import infrastructure
 import bisect_modules
@@ -3735,7 +3736,7 @@ def check_offline_isolation_invocation_shape(offline_isolation, isolated_ns_env,
 # every invocation, including offline ones:
 #
 #   (Since 2026-12-29 signal 1 no longer holds a run back by itself: the relay build now runs one niced cargo job, a job is
-#   present most of the day, and the gate refused runs for 900 s on a mostly idle box. The measured saturation below decides;
+#   present most of the day, and the gate refused runs for 900 s on a mostly idle box. The measured room below decides;
 #   a running job is named in its reason.)
 #
 #   1. A live `Runner.Worker` process. The runner's `Runner.Listener` runs
@@ -3772,16 +3773,7 @@ CI_LOAD_GATE_DEFAULT_TIMEOUT_SECONDS = 900
 
 CI_LOAD_GATE_POLL_SECONDS = 15
 
-# The gate waits for CPU SATURATION, not for a high load average. The one-minute load average counts every runnable and every
-# uninterruptible task, so a box running hundreds of short-lived Chrome, PostgreSQL and test processes reads 25 to 50 on 32
-# cores while its processors are mostly idle (a load average in the thirties is normal here). What makes
-# tours flaky is processors with no spare time, so the gate measures that: the CPU busy percentage over a short window from
-# /proc/stat and the kernel's pressure-stall figure `some avg10` from /proc/pressure/cpu, and holds only while BOTH are at or
-# above their limits. Environment overrides: HAMS_CI_LOAD_GATE_CPU_BUSY_PERCENT, HAMS_CI_LOAD_GATE_PSI_PERCENT.
-CI_LOAD_GATE_DEFAULT_CPU_BUSY_PERCENT = 92.0
-CI_LOAD_GATE_DEFAULT_PSI_PERCENT = 25.0
-CI_LOAD_GATE_SAMPLE_SECONDS = 1.0
-
+# The gate waits for the machine to have room (host_pressure.py, the lint gate's rule too), not for a low load average.
 
 def find_runner_worker_processes(proc_root="/proc"):
     """Return a list of live GitHub Actions job processes, as dicts with
@@ -3852,97 +3844,6 @@ def evaluate_ci_load_gate(runner_workers, load_average_1min, cpu_count, load_rat
     return (False, "")
 
 
-# [@ANCHOR: test:read_cpu_counters]
-def read_cpu_counters(proc_root="/proc"):
-    """``(busy, total)`` CPU jiffies summed over all processors from the first line of `proc_root`/stat, or None.
-
-    `busy` is everything but idle and iowait (a processor waiting for the disk has spare time), `total` is every
-    counter on the line except guest times, which the kernel already counts inside user and nice. Returns None when the
-    file cannot be read or parsed. Reads one small file. Full entry: tools/README.md."""
-    try:
-        with open(os.path.join(proc_root, "stat"), "r", encoding="utf-8") as handle:
-            fields = handle.readline().split()
-        values = [int(v) for v in fields[1:9]]
-    except (OSError, ValueError):
-        return None
-    if fields[:1] != ["cpu"] or len(values) < 5:
-        return None
-    total = sum(values)
-    return total - values[3] - values[4], total
-
-
-# [@ANCHOR: test:read_cpu_pressure]
-def read_cpu_pressure(proc_root="/proc"):
-    """The ``some avg10`` percentage of `proc_root`/pressure/cpu (the share of the last ten seconds in which at least one
-    runnable task waited for a processor), or None when the kernel has no pressure-stall information or the file is
-    unreadable. Reads one small file. Full entry: tools/README.md."""
-    try:
-        with open(os.path.join(proc_root, "pressure", "cpu"), "r", encoding="utf-8") as handle:
-            for line in handle:
-                words = line.split()
-                if words[:1] == ["some"]:
-                    for word in words[1:]:
-                        if word.startswith("avg10="):
-                            value = float(word.split("=", 1)[1])
-                            return value if math.isfinite(value) else None
-    except (OSError, ValueError):
-        return None
-    return None
-
-
-# [@ANCHOR: test:evaluate_cpu_saturation_gate]
-def evaluate_cpu_saturation_gate(
-    runner_workers, cpu_busy_percent, psi_some_avg10, busy_limit, psi_limit, load_average_1min=None, cpu_count=1, load_ratio=None
-):
-    """Decide whether the box's processors are saturated, which is what makes tours and url_open tests flaky. Pure.
-
-    Returns ``(busy, reason)``; `reason` is empty when not busy.
-
-    runner_workers: the list `find_runner_worker_processes` returns. A self-hosted CI job does not make the box busy by itself (its
-    builds are niced and run one cargo job; a job was present all day on 2026-12-28 and five merge checks failed here after 900 s
-    with 70% of the processors idle): it is only named in the reason when the measured signals say the processors are saturated.
-    cpu_busy_percent: CPU busy share over a short window, 0 to 100, or None when it could not be measured.
-    psi_some_avg10: `read_cpu_pressure`, or None. busy_limit, psi_limit: the percentages at or above which each signal
-    counts as saturated.
-    With both signals the box is busy only when BOTH are at or above their limits (high busy time with no task ever waiting is
-    a full but keeping-up box; waiting tasks with idle processors are the many-short-processes case the load average
-    mistakes for load). With one signal missing the other decides alone; with neither the box is not busy.
-    load_average_1min, cpu_count, load_ratio: the legacy rule (`evaluate_ci_load_gate`: load average above cpu_count x
-    load_ratio), applied only when `load_ratio` is not None, which the caller passes when the operator set
-    HAMS_CI_LOAD_GATE_RATIO explicitly."""
-    if load_ratio is not None:
-        busy, reason = evaluate_ci_load_gate([], load_average_1min, cpu_count, load_ratio)
-        if busy:
-            return (True, reason + " (HAMS_CI_LOAD_GATE_RATIO is set)")
-    signals = []
-    if cpu_busy_percent is not None:
-        signals.append((cpu_busy_percent >= busy_limit, "the processors are %.0f%% busy (limit %.0f%%)" % (cpu_busy_percent, busy_limit)))
-    if psi_some_avg10 is not None:
-        signals.append((psi_some_avg10 >= psi_limit, "tasks waited for a processor %.0f%% of the last 10 s (limit %.0f%%)" % (psi_some_avg10, psi_limit)))
-    if signals and all(saturated for saturated, _ in signals):
-        reason = "the processors are saturated: " + " and ".join(text for _, text in signals)
-        if runner_workers:
-            pids = ", ".join(str(p["pid"]) for p in sorted(runner_workers, key=lambda p: p["pid"]))
-            reason += "; a self-hosted continuous-integration job is running (%s process%s: pid %s)" % (
-                CI_LOAD_GATE_RUNNER_COMM, "" if len(runner_workers) == 1 else "es", pids)
-        return (True, reason)
-    return (False, "")
-
-
-# [@ANCHOR: test:measure_cpu_busy_percent]
-def measure_cpu_busy_percent(sleep_func=time.sleep, window=CI_LOAD_GATE_SAMPLE_SECONDS, read=read_cpu_counters):
-    """The processors' busy percentage (0 to 100) over `window` seconds: two `read_cpu_counters` samples with `sleep_func(window)`
-    between them. Returns None when either sample cannot be read or no time passed on the counters. Blocks for `window`."""
-    first = read()
-    if first is None:
-        return None
-    sleep_func(window)
-    second = read()
-    if second is None or second[1] <= first[1]:
-        return None
-    return 100.0 * (second[0] - first[0]) / (second[1] - first[1])
-
-
 # [@ANCHOR: test:legacy_load_gate_ratio]
 def legacy_load_gate_ratio(environ, ratio, say=print):
     """The load-average ratio the gate may apply, or None. `HAMS_CI_LOAD_GATE_RATIO` alone is IGNORED: it switches the gate to the
@@ -3957,7 +3858,7 @@ def legacy_load_gate_ratio(environ, ratio, say=print):
     say(
         "[!] WARNING: HAMS_CI_LOAD_GATE_RATIO is set and is being IGNORED. It would switch the load gate to the legacy "
         "load-average rule (load average above cores x ratio) that Bruce rejected: a load average in the thirties is normal here, so "
-        "runs stall for no reason. The gate uses the CPU-busy and CPU-pressure rule. Unset it (an old `sudo -u odoo env "
+        "runs stall for no reason. The gate uses the idle-time and memory rule. Unset it (an old `sudo -u odoo env "
         "HAMS_ISOLATED_NS=1 HAMS_CI_LOAD_GATE_RATIO=3 ...` command line carried it); to really want the legacy rule set "
         "HAMS_CI_LOAD_GATE_LEGACY=1 as well."
     )
@@ -4021,22 +3922,6 @@ def _ci_load_gate_settings():
     return ratio, timeout
 
 
-# [@ANCHOR: test:_env_percent]
-def _env_percent(name, default):
-    """A finite number from environment variable `name`, else `default` (a malformed value is reported and ignored)."""
-    raw = os.environ.get(name)
-    if not raw:
-        return default
-    try:
-        value = float(raw)
-        if not math.isfinite(value):
-            raise ValueError(raw)
-        return value
-    except ValueError:
-        print("[!] %s=%r is not a number; using the default %.0f" % (name, raw, default))
-        return default
-
-
 # [@ANCHOR: test:wait_for_ci_load_to_subside]
 def wait_for_ci_load_to_subside(sleep_func=None, now_func=None):
     """Block until the box is quiet enough to test on, or give up.
@@ -4070,27 +3955,25 @@ def wait_for_ci_load_to_subside(sleep_func=None, now_func=None):
     ratio, timeout = _ci_load_gate_settings()
     cpu_count = os.cpu_count() or 1
 
-    busy_limit = _env_percent("HAMS_CI_LOAD_GATE_CPU_BUSY_PERCENT", CI_LOAD_GATE_DEFAULT_CPU_BUSY_PERCENT)
-    psi_limit = _env_percent("HAMS_CI_LOAD_GATE_PSI_PERCENT", CI_LOAD_GATE_DEFAULT_PSI_PERCENT)
     # HAMS_CI_LOAD_GATE_RATIO alone is ignored with a warning (legacy_load_gate_ratio); with HAMS_CI_LOAD_GATE_LEGACY=1 the old rule applies too.
     explicit_ratio = legacy_load_gate_ratio(os.environ, ratio)
 
     def measure():
-        try:
-            load_1min = os.getloadavg()[0]
-        except OSError as e:  # no /proc/loadavg
-            _logger.debug("Ignored OSError reading load average: %s", e)
-            load_1min = None
-        workers = find_runner_worker_processes()
-        psi = read_cpu_pressure()
-        # Pressure first: when no task has been waiting for a processor, the processors are not saturated and no sampling
-        # window is needed. Without pressure information, or with pressure at the limit, measure the busy percentage.
-        busy_percent = None
-        if psi is None or psi >= psi_limit:
-            busy_percent = measure_cpu_busy_percent(sleep_func)
-        return evaluate_cpu_saturation_gate(
-            workers, busy_percent, psi, busy_limit, psi_limit, load_1min, cpu_count, explicit_ratio
-        )
+        if explicit_ratio is not None:
+            try:
+                load_1min = os.getloadavg()[0]
+            except OSError as e:  # no /proc/loadavg
+                _logger.debug("Ignored OSError reading load average: %s", e)
+                load_1min = None
+            busy, reason = evaluate_ci_load_gate([], load_1min, cpu_count, explicit_ratio)
+            if busy:
+                return True, reason + " (HAMS_CI_LOAD_GATE_RATIO is set)"
+        reason = host_pressure.hold(os.environ, sleep=sleep_func)
+        workers = find_runner_worker_processes() if reason else []
+        if workers:  # named only: a CI job does not by itself hold a run
+            reason += "; a self-hosted continuous-integration job is running (pid %s)" % ", ".join(
+                str(p["pid"]) for p in sorted(workers, key=lambda p: p["pid"]))
+        return bool(reason), reason
 
     busy, reason = measure()
     if not busy:

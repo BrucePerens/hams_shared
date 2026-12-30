@@ -29,6 +29,7 @@ import relay_structural
 import pytest_impact
 import rust_impact
 import lint_layout
+import host_pressure
 import lint_lock
 import lint_remote
 import lint_test_durations
@@ -328,14 +329,14 @@ def _parse_args(argv):
         default="",
         help="comma-separated modules to scope the per-module checkers to (default: all)",
     )
-    # Half the CPUs for a lone run; with several lint slots each run takes its share of three quarters of the CPUs.
-    default_jobs = int(os.environ.get("HAMS_LINT_JOBS", "0")) or lint_lock.jobs_per_slot(os.cpu_count() or 2, lint_lock.slot_count())
+    # One step per idle processor, sized again when the run is admitted; $HAMS_LINT_JOBS or -j fix it.
+    default_jobs = int(os.environ.get("HAMS_LINT_JOBS", "0")) or None
     parser.add_argument(
         "-j",
         "--jobs",
         type=int,
         default=default_jobs,
-        help="parallel steps (default: half the cores divided by the lint slots, or $HAMS_LINT_JOBS); 1 = sequential",
+        help="parallel steps (default: one per idle processor, or $HAMS_LINT_JOBS); 1 = sequential",
     )
     parser.add_argument(
         "--only",
@@ -488,7 +489,8 @@ def _parse_args(argv):
         options.remote = "auto"
     if options.cache is None:
         options.cache = options.changed is not None
-    options.jobs = max(1, options.jobs)
+    options.free_sized = options.jobs is None
+    options.jobs = max(1, host_pressure.free_jobs() if options.free_sized else options.jobs)
     return options
 
 
@@ -3078,6 +3080,7 @@ def main():
         os.path.realpath(dir_path),
         " ".join(["run_linters.py"] + sys.argv[1:])[:160],
         lock_timeout=options.lock_timeout,
+        need_gb=lint_lock.run_need_gb(pending, lint_lock.known_peaks(), options.jobs),
         load_limit_override=options.load_limit,
         load_timeout_override=options.load_timeout,
         residue=bool(remote_jobs) and whole_run,
@@ -3101,6 +3104,8 @@ def main():
     # Extra workers join while the machine is mostly idle (lint_lock's burst rule): one run used about two cores on average.
     # Test steps go through the result cache keyed by the files they really read (lint_trace_cache.py); --no-cache bypasses it.
     trace_cache = lint_trace_cache.open_cache(repo_root, tools_dir, fingerprints.versions() if fingerprints else lint_exec.tool_versions())
+    if options.free_sized:
+        options.jobs = host_pressure.free_jobs()
     results = lint_exec.execute(steps, options.jobs, cache=cache, fingerprints=fingerprints, durations=batch_durations or lint_lock.known_durations(),
                                 extra=lint_exec.elastic_jobs(options.jobs), trace_cache=trace_cache)
     fallback_lock = [run_lock]
