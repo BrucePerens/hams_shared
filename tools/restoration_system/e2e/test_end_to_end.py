@@ -41,13 +41,21 @@ def answers_for(creds: dict[str, Any]) -> list[tuple[str, str]]:
     return [("pgBackRest repository passphrase", creds["pgbackrest_passphrase"]), ("kopia repository password", creds["kopia_password"])]
 
 
+def remove_base() -> None:
+    """Deletes BASE as root. Refuses when something is still mounted under it: `rm -rf` would delete through the mount (a bound /dev or /sys is the host's)."""
+    with open("/proc/self/mountinfo") as handle:
+        mounted = [line.split()[4] for line in handle if line.split()[4].startswith(os.path.realpath(BASE) + "/")]
+    assert not mounted, "left mounted by an earlier run; unmount (mount --make-rprivate first) before the test can run: " + " ".join(mounted)
+    subprocess.run(["sudo", "-n", "rm", "-rf", "--one-file-system", BASE], check=True)
+
+
 @pytest.fixture(scope="module")
 def world() -> Iterator[dict[str, Any]]:
-    subprocess.run(["sudo", "-n", "rm", "-rf", BASE], check=False)
+    remove_base()
     os.makedirs(BASE, mode=0o755)
     creds = synthetic.make(os.path.join(BASE, "backups"))
     yield {"creds": creds, "set": os.path.join(BASE, "backups"), "image": os.path.join(BASE, "image")}
-    subprocess.run(["sudo", "-n", "rm", "-rf", BASE], check=False)
+    remove_base()
 
 
 def test_01_negative_controls_that_fail_before_any_image_is_made(world: dict[str, Any]) -> None:
