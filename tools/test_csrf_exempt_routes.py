@@ -24,16 +24,7 @@ SAFE_HTTP_AUTH = {"public", "none"}
 
 
 def _repo_roots():
-    here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    parent = os.path.dirname(here)
-    roots = []
-    for env, name in (("HAMS_OPEN_TREE", "hams_open"), ("HAMS_COM_TREE", "hams_com")):
-        candidates = [os.environ.get(env), os.path.join(parent, name), os.path.join(os.path.dirname(parent), name)]
-        found = next((c for c in candidates if c and lint_exec.has_odoo_module(c)), None)
-        if found is None:
-            raise AssertionError(f"{name} not found beside this checkout; looked in {candidates}")
-        roots.append(found)
-    return roots
+    return lint_exec.scanned_repo_roots(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
 def _keyword(call, name):

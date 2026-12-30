@@ -1367,6 +1367,8 @@ def main():
             print(f"🛑 cannot build the sibling layout for this hams_shared tree: {error}", file=sys.stderr)
             sys.exit(2)
         atexit.register(lint_layout.remove, layout)
+        # For the tool tests that scan both repositories (lint_exec.scanned_repo_roots): this layout's siblings.
+        os.environ.update(HAMS_LINT_OPEN_TREE=layout.hams_open, HAMS_LINT_COM_TREE=layout.hams_com)
         repo_root = layout.hams_open
 
     # 1. Anti-Symlink Mandate
