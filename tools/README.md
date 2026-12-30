@@ -5806,7 +5806,7 @@ Every class of the tools that is not a function, with its fields, who creates it
 
 **Methods.** `__init__(self, cfg: dict, secret_texts: list | None=None, now=time.time)`; `scrub(self, text: str)`; `limits_prefix(self)`; `wrap(self, argv: list, limited: bool=False)`; `run(self, argv: list, timeout: float, ok_codes=(0,), label: str='')`; `pgbackrest_argv(self, *args: str)`; `info(self)`; `backups(self, types=None)`.
 
-**Notes.** `wrap` puts the `run_as` prefix, and for heavy work the nice, ionice and optional systemd-run limits, before an argv. `run(argv, timeout, ok_codes, label)` runs with a minimal environment and no stdin, scrubs the output and raises `StageFailed` for a missing tool, a timeout or an unaccepted exit code. Used by one thread only.
+**Notes.** `wrap` puts the `run_as` prefix, and for heavy work the nice, ionice and optional systemd-run limits, before an argv. `run(argv, timeout, ok_codes, label)` runs with a minimal environment and no stdin, in its own process group (session), scrubs the output and raises `StageFailed` for a missing tool, a timeout or an unaccepted exit code. On a timeout (or any interruption) it kills the whole process group, not only the direct child: pgbackrest restore's worker process inherits the stanza's restore lock, and when only the main process was killed the worker kept restoring into the scratch directory and held the lock, so the next restore failed with `exit 50: HINT: is another pgBackRest process running?` (merge runs 2026-12-29). A process that starts its own session (the postmaster under `pg_ctl start`) is not in the group; `stop_scratch` stops it. Used by one thread only.
 
 ### `Report` [@ANCHOR: backup_selftest:backup_selftest_report_class]
 
