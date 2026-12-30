@@ -10,7 +10,6 @@ how oversubscribed the processors are, so it is named in the reason and nothing 
 
 import json
 import math
-import math
 import os
 import time
 
