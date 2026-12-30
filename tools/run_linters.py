@@ -723,8 +723,8 @@ def pin_moved(repo, base):
 
 
 def _collect_changed(base, repo_root, sibling_dir, tools_dir):
-    """(set of changed absolute real paths in all three repos, whether the checker tooling
-    itself changed: a file under tools/, or the hams_shared pin, which changes every checker at once)."""
+    """(set of changed absolute real paths in all three repos, whether every step must run: the hams_shared pin moved,
+    which changes every checker at once, or a tool change that pytest_impact.affected_tools cannot bound)."""
     repos = [repo_root, sibling_dir, os.path.dirname(os.path.realpath(tools_dir))]
     changed, pinned = set(), False
     for repo in repos:
@@ -741,8 +741,7 @@ def _collect_changed(base, repo_root, sibling_dir, tools_dir):
                 sys.exit(2)
             changed |= found
             pinned = pinned or pin_moved(repo, base)
-    tools_real = os.path.realpath(tools_dir) + os.sep
-    return changed, pinned or any(path.startswith(tools_real) for path in changed)
+    return changed, pinned or pytest_impact.affected_tools(tools_dir, changed) is None
 
 
 def _module_dirs(repo_root, community_dir):
@@ -1479,6 +1478,7 @@ def main():
     target_modules_str = options.modules
     changed_set = None
     run_all = False
+    tools_changed = set()  # the tool files whose behaviour the change can alter, when it does not force every step
     if options.changed is not None:
         # The layout's siblings are pristine clones: only the hams_shared tree under lint has changes (and the copy
         # of each changed file in the layout counts as changed too).
@@ -1488,6 +1488,8 @@ def main():
             None if layout else sibling_dir,
             tools_dir,
         )
+        if not run_all:
+            tools_changed = pytest_impact.affected_tools(tools_dir, changed_set) or set()
         changed_set = lint_layout.mirror_changed(changed_set, layout)
     mod_array = []
     scoped = bool(target_modules_str)
@@ -1576,7 +1578,8 @@ def main():
         outside every module is one this checker reads (daemons/, ingest/, scripts: a full run scans those trees too).
         A checker that reads only some file types is not widened by a change to another type (a story or a Rust file
         beside a JavaScript fix must not hand the burn list the whole repository)."""
-        scan = _scope_for_modules(step_stem, extra_suffixes)
+        # A changed checker rescans the whole repository: its new logic applies to files nobody touched.
+        scan = [repo_root] if step_stem + ".py" in tools_changed else _scope_for_modules(step_stem, extra_suffixes)
         if shared_root and step_stem in SHARED_WORKTREE_STEPS and (not scoped or shared_changed_for(step_stem)):
             return scan + [shared_root]
         return scan
@@ -1666,6 +1669,7 @@ def main():
     rust_changed_args = (
         [rust_impact.CHANGED_FLAG] + sorted(changed_set)
         if changed_set is not None and not run_all and len(changed_set) <= rust_impact.MAX_PATHS
+        and not any(name.startswith(("check_cargo", "check_rust")) for name in tools_changed)
         else []
     )
     anchor_targets = [repo_root] if (changed_set is not None and not target_modules_str) else targets
@@ -2511,7 +2515,9 @@ def main():
     devbox_test_files = sorted(glob.glob(os.path.join(repo_root, "devbox_tools", "test_*.py")))
     # The slow tool tests that build their own scratch repositories declare it (pytest_impact.OWN_INPUTS) and are left out of a --changed
     # run that touches nothing they read.
-    if changed_set is not None and not run_all and not target_modules_str:
+    devbox_uses_tool = bool(tools_changed) and any(
+        pytest_impact.mentions(path, tools_changed) for path in glob.glob(os.path.join(repo_root, "devbox_tools", "*.py")))
+    if changed_set is not None and not run_all and not target_modules_str and not devbox_uses_tool:
         devbox_test_files, own_skipped = pytest_impact.drop_own_inputs(os.path.join(repo_root, "devbox_tools"), devbox_test_files, changed_set)
         if own_skipped:
             impact_notes.append("pytest devbox_tools/: left out, nothing they read changed: " + ", ".join(os.path.basename(p) for p in own_skipped))
@@ -2924,6 +2930,9 @@ def main():
         sys.exit(2)
     if changed_set is not None:
         steps, skipped = lint_exec.select_for_changed(steps, changed_set, run_all)
+        if tools_changed:  # a step that runs a changed tool reads no changed input, yet its verdict can differ
+            steps += [step for step, _reason in skipped if pytest_impact.step_uses(step.argv, step.cwd, tools_changed)]
+            skipped = [(step, reason) for step, reason in skipped if step not in steps]
         if not options.list_steps:
             print(
                 f"--changed {options.changed}: {len(changed_set)} changed files; running "

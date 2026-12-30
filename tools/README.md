@@ -4734,6 +4734,10 @@ configuration file changed, when a changed file is mentioned by no file under th
 
 Returns `(selected, skipped)` for `pytest devbox_tools/` under `--changed`: a test file holding the line `# lint-reads: this directory and hams_shared only` is left out when nothing under `directory` changed (a changed hams_shared runs every step in full). Mark a file only after tracing that it reads no other file of the repository. `HAMS_LINT_TEST_IMPACT=0` selects everything.
 
+### `[@ANCHOR: pytest_impact:affected_tools]` `affected_tools(tools_dir, changed)`
+
+What a `--changed` run does for a change under `tools/`. Returns the changed tool files and every non-runner tool that imports or names one; `run_linters` then runs the steps that run one of them (`step_uses`, also pytest steps whose test files name one), rescans the whole repository with a changed checker, and otherwise selects steps and test files by what changed. Returns None, and every step runs, for a `RUNNER_CORE` file (the runner itself), a pytest configuration or requirements file, or a data file that no tool or a runner file names. A moved hams_shared pin also runs every step.
+
 ### `[@ANCHOR: pytest_impact:select_tests]` `select_tests(root, test_files, changed, also=())`
 
 Purpose: split a pytest step's test files into the ones a change can alter and the rest. `root`: the step's directory; `test_files`: its test files (list of paths); `changed`: absolute changed paths (those under `root` or
@@ -7861,4 +7865,4 @@ Purpose: validate the console sources. Argument `argv`: optional list with the r
 ## run_linters.py: a moved hams_shared pin runs every step
 
 [@ANCHOR: run_linters:pin_moved]
-`pin_moved(repo, base)` answers whether the commits of `repo` since `merge-base(base, HEAD)` changed its `hams_shared` submodule pointer. Under `--changed` that counts like a change under `tools/`: every step that is not `scoped` runs, because a new pin changes every checker at once and the lone path `hams_shared` matched almost no step. Returns False for a repository without that submodule or when git cannot answer (an unreadable base already stops the run). Raises nothing. Only committed pointers count, not a checkout fast-forwarded in the work tree. Test: `test_only_a_committed_pin_change_counts_as_a_tooling_change`.
+`pin_moved(repo, base)` answers whether the commits of `repo` since `merge-base(base, HEAD)` changed its `hams_shared` submodule pointer. Under `--changed`, every step that is not `scoped` runs, because a new pin changes every checker at once and the lone path `hams_shared` matched almost no step. Returns False for a repository without that submodule or when git cannot answer (an unreadable base already stops the run). Raises nothing. Only committed pointers count, not a checkout fast-forwarded in the work tree. Test: `test_only_a_committed_pin_change_counts_as_a_tooling_change`.
