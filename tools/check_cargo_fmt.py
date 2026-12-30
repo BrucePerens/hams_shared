@@ -4,7 +4,7 @@
 """
 cargo-fmt gate
 --------------
-`build-relay.yml` and `build-server-daemons.yml` both run `cargo fmt -- --check`, but for the relay
+`build-relay.yml` runs `cargo fmt -- --check`, but for the relay
 only on the ubuntu-22.04 leg, and on the single self-hosted runner that leg can start hours after
 the push. On 2026-09-15 three separate rustfmt-only fix commits landed on hams_local_relay
 (ff6bd117, 984bf172, 42e2833a), each after a feature commit that was tested and clippy-clean but

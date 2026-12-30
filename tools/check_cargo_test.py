@@ -10,11 +10,11 @@ the crates in TEST_CRATES (repository-relative paths, in either repository). Und
 clippy and fmt.
 
 Not listed, on purpose (add a crate here once it needs no hardware and finishes in minutes):
-  * daemons/hams_local_relay, hams_relay_bridge: the relay release gate (relay_release_gate.py) and the "relay structural tests" step.
-  * daemons/hams_data_relay (needs Redis), hams_simulated_band: build-server-daemons.yml.
+  * daemons/hams_local_relay: the relay release gate (relay_release_gate.py) and the "relay structural tests" step.
+  * hams_data_relay is listed and needs a Redis server on the machine (REDIS_URL, by default database 15 of the local one).
   * daemons/ham_digital_modes: its DSP simulations take over 25 minutes in a debug build.
   * Not run by any merge check (CI workflows only): the nightly layout-stability job of shack-console-node-tests.yml (real Chrome, about 15 minutes),
-    the browser tests (they need Chrome), and build-relay.yml, build-server-daemons.yml, test-jetson.yml and the pi500 smoke (containers, cross builds,
+    the browser tests (they need Chrome), and build-relay.yml, test-jetson.yml and the pi500 smoke (containers, cross builds,
     ARM and hardware legs). The console's Node tests run in the lint ("console node tests", step 51d) and its integration tests here (shack_console,
     one `integration` binary, which includes the bundle_tests the workflow runs).
   * fuzz crates, hams_local_relay/tools/* (audio hardware probes), ham_digital_modes' riscv32 and codegen-check crates: no host tests.
@@ -32,6 +32,9 @@ from check_cargo_clippy import _in_work_checkouts, _resolve_repo_roots, find_car
 
 TEST_CRATES = (
     "daemons/hams_auth_gateway",
+    "daemons/hams_data_relay",
+    "daemons/hams_relay_bridge",
+    "daemons/hams_simulated_band",
     "daemons/hams_local_relay/hamsnet",
     "daemons/hams_modem_vara_recordings",
     "daemons/lime_vusb",
@@ -70,6 +73,18 @@ TEST_CRATES = (
 EXTRA_ARGS = {
     "daemons/radioctl/models/tx_protocol": ["--release", "--", "--test-threads", "2"],
 }
+
+
+# Extra environment for one crate, where the caller has not set it. hams_data_relay's tests clear their keys: keep them off database 0.
+EXTRA_ENV = {
+    "daemons/hams_data_relay": {"REDIS_URL": "redis://127.0.0.1/15"},
+}
+
+
+def test_environment(crate_dir, environ):
+    """`environ` with the crate's EXTRA_ENV defaults added."""
+    extra = next((v for rel, v in EXTRA_ENV.items() if os.path.normpath(crate_dir).endswith(os.path.normpath(rel))), {})
+    return {**extra, **environ}
 
 
 def test_command(crate_dir):
@@ -126,7 +141,7 @@ def run_tests(crate_dirs, roots, environ=None):
                 work_roots[root] = work
         moved, display = _in_work_checkouts(crate_dirs, work_roots)
         for repo_root, crate_dir in moved:
-            res = subprocess.run(test_command(crate_dir), capture_output=True, text=True, cwd=crate_dir, env=dict(environ))
+            res = subprocess.run(test_command(crate_dir), capture_output=True, text=True, cwd=crate_dir, env=test_environment(crate_dir, environ))
             if res.returncode != 0:
                 failed = True
                 print(f"❌ cargo test failed in {os.path.relpath(display(crate_dir), os.path.dirname(display(repo_root)))}:")

@@ -23,6 +23,11 @@ class CommandTests(unittest.TestCase):
     def test_virtual_workspace_runs_the_whole_workspace(self):
         self.assertEqual(self._command('[workspace]\nmembers = ["a"]\n'), ["cargo", "test", "--workspace"])
 
+    def test_data_relay_tests_default_to_their_own_redis_database(self):
+        self.assertEqual(chk.test_environment("/x/daemons/hams_data_relay", {})["REDIS_URL"], "redis://127.0.0.1/15")
+        self.assertEqual(chk.test_environment("/x/daemons/hams_data_relay", {"REDIS_URL": "u"})["REDIS_URL"], "u")
+        self.assertEqual(chk.test_environment("/x/daemons/hpsdr", {}), {})
+
     def test_the_protocol_models_run_in_release_two_at_a_time(self):
         with tempfile.TemporaryDirectory() as tmp:
             crate = os.path.join(tmp, "daemons", "radioctl", "models", "tx_protocol")

@@ -70,7 +70,6 @@ skip_names = ["course_*.json", "orphaned-worktree-*.md", "night_shift_history.md
 "devbox_tools/pacificon_demo_kit/host/hams-demo-bots.service" = 1
 "devbox_tools/pacificon_demo_kit/host/hams-demo-observer.service" = 1
 ".github/workflows/build-relay.yml" = 10
-".github/workflows/build-server-daemons.yml" = 1
 "tools/hams_lint/rules/checks.toml" = 6
 "daemons/radioctl/crates/radioctld/src/rigs.rs" = 3
 "daemons/radioctl/crates/radioctl-protocols/src/perseus.rs" = 3
