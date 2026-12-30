@@ -10,6 +10,7 @@ how oversubscribed the processors are, so it is named in the reason and nothing 
 
 import json
 import math
+import math
 import os
 import time
 
@@ -110,7 +111,7 @@ def idle_percent(environ=None, proc_root="/proc", sleep=time.sleep, now=time.mon
             kept = [(float(t), int(i), int(n)) for t, i, n in json.load(handle)]
     except (OSError, ValueError, TypeError):
         kept = []
-    kept = [row for row in kept if 0 <= stamp - row[0] <= OLDEST_SECONDS]  # a reboot restarts the clock and the counters
+    kept = [row for row in kept if math.isfinite(row[0]) and 0 <= stamp - row[0] <= OLDEST_SECONDS]  # a reboot restarts the clock and the counters
     if not kept or stamp - kept[-1][0] >= SPACING_SECONDS:
         try:
             os.makedirs(os.path.dirname(path), exist_ok=True)
