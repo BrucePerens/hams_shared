@@ -201,7 +201,7 @@ OWN_INPUTS = "# lint-reads: this directory and hams_shared only"
 # Verified by [@ANCHOR: test_a_test_that_declares_its_own_inputs_runs_only_when_its_directory_changed]
 def drop_own_inputs(directory, files, changed):
     """(selected, skipped): leave out each of `files` that declares OWN_INPUTS when no path of `changed` (absolute resolved paths) lies under
-    `directory`. A changed hams_shared runs every step in full before this is asked. `HAMS_LINT_TEST_IMPACT=0` selects everything."""
+    `directory`. The caller does not ask when a changed tool is named under `directory`. `HAMS_LINT_TEST_IMPACT=0` selects everything."""
     directory = os.path.realpath(directory)
     if os.environ.get("HAMS_LINT_TEST_IMPACT") == "0" or any(_under(os.path.realpath(path), directory) for path in changed):
         return list(files), []

@@ -713,20 +713,34 @@ RELAY_STEP_TOOLS = ("relay_structural.py", "rust_impact.py", "lint_cache.py", "l
 
 # [@ANCHOR: run_linters:pin_moved]
 def pin_moved(repo, base):
-    """True when `repo`'s committed hams_shared submodule pointer differs from the one at `merge-base(base, HEAD)`. Commits only: a submodule
-    checkout that was merely fast-forwarded in the work tree does not count."""
+    """(old commit, new commit) when `repo`'s committed hams_shared submodule pointer differs from the one at `merge-base(base, HEAD)`, else
+    False. Commits only: a submodule checkout that was merely fast-forwarded in the work tree does not count."""
     mb = _git_lines(repo, "merge-base", base, "HEAD")
     entry = _git_lines(repo, "ls-tree", "HEAD", "hams_shared")
     if not mb or not entry or not entry[0].startswith("160000 "):
         return False
-    return _git_lines(repo, "ls-tree", mb[0], "hams_shared") != entry
+    before = _git_lines(repo, "ls-tree", mb[0], "hams_shared")
+    if before == entry:
+        return False
+    return (before[0].split()[2] if before else ""), entry[0].split()[2]
+
+
+# [@ANCHOR: run_linters:pin_changed_files]
+# Verified by [@ANCHOR: test_a_moved_pin_counts_as_the_files_changed_between_the_two_commits]
+def pin_changed_files(shared_dir, moved):
+    """Absolute paths under `shared_dir` (the hams_shared checkout) of the files that differ between the two commits of `moved` (pin_moved's
+    answer). None when git cannot tell, as when a commit is not there."""
+    names = _git_lines(shared_dir, "diff", "--name-only", "-z", "--no-renames", moved[0], moved[1]) if moved[0] else None
+    return None if names is None else {os.path.join(shared_dir, name) for name in names}
 
 
 def _collect_changed(base, repo_root, sibling_dir, tools_dir):
-    """(set of changed absolute real paths in all three repos, whether every step must run: the hams_shared pin moved,
-    which changes every checker at once, or a tool change that pytest_impact.affected_tools cannot bound)."""
+    """(set of changed absolute real paths in all three repos, whether every step must run). A moved hams_shared pin counts as the files that
+    changed between its two commits; every step runs when those cannot be listed, or for a tool change that pytest_impact.affected_tools
+    cannot bound."""
     repos = [repo_root, sibling_dir, os.path.dirname(os.path.realpath(tools_dir))]
-    changed, pinned = set(), False
+    shared = os.path.dirname(os.path.realpath(tools_dir))
+    changed, unknown = set(), False
     for repo in repos:
         if repo and os.path.isdir(repo):
             found = changed_files(repo, base)
@@ -740,8 +754,12 @@ def _collect_changed(base, repo_root, sibling_dir, tools_dir):
                 )
                 sys.exit(2)
             changed |= found
-            pinned = pinned or pin_moved(repo, base)
-    return changed, pinned or pytest_impact.affected_tools(tools_dir, changed) is None
+            moved = pin_moved(repo, base)
+            if moved:
+                inside = pin_changed_files(shared, moved)
+                unknown = unknown or inside is None
+                changed |= inside or set()
+    return changed, unknown or pytest_impact.affected_tools(tools_dir, changed) is None
 
 
 def _module_dirs(repo_root, community_dir):

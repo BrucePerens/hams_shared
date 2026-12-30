@@ -32,6 +32,22 @@ class PinMovedTests(unittest.TestCase):
             _pin(repo, "2", "bump")
             self.assertTrue(run_linters.pin_moved(repo, "base"))
 
+    # [@ANCHOR: test_a_moved_pin_counts_as_the_files_changed_between_the_two_commits]
+    # Tests [@ANCHOR: run_linters:pin_changed_files]
+    def test_a_moved_pin_counts_as_the_files_changed_between_the_two_commits(self):
+        with tempfile.TemporaryDirectory() as shared:
+            _git(shared, "init", "-q", "-b", "main")
+            os.makedirs(os.path.join(shared, "tools"))
+            heads = []
+            for text in ("1", "2"):
+                with open(os.path.join(shared, "tools", "check_a.py"), "w", encoding="utf-8") as handle:
+                    handle.write(text)
+                _git(shared, "add", "-A")
+                _git(shared, "commit", "-qm", text)
+                heads.append(run_linters._git_lines(shared, "rev-parse", "HEAD")[0])
+            self.assertEqual(run_linters.pin_changed_files(shared, heads), {os.path.join(shared, "tools/check_a.py")})
+            self.assertIsNone(run_linters.pin_changed_files(shared, ("9" * 40, heads[1])))
+
 
 if __name__ == "__main__":
     unittest.main()
