@@ -360,21 +360,25 @@ Purpose: the end-of-run warning of `run_linters.py`: when the entries that appea
 ### `[@ANCHOR: lint_cache:named_cargo_session]` `named_cargo_session(name, environ=None, log=None)`
 
 Purpose: a context manager that gives a test which runs cargo (the relay export test) a Cargo target directory under the
-same budget, least-recently-used pruning, lock and unused-days rule as the lint Cargo directories.
+same per-directory cap, least-recently-used pruning, lock, free-space floor and unused-days rule as the lint Cargo directories.
 
 | Argument | Type | Meaning |
 |---|---|---|
 | `name` | str | Directory name stem, for example `relay-export-test`; the directory is `<cache>/hams-lint-cargo/<name>-<rustc release>-<8 hex>`. A path separator or empty string is the caller's error (not checked). |
 | `environ` | mapping or `None` | Environment to read (`XDG_CACHE_HOME` for the location, `CARGO_TARGET_DIR`, `HAMS_LINT_NO_CACHE`, `HAMS_LINT_MACHINE` and the `HAMS_LINT_*` budget overrides); `None` means `os.environ`. |
-| `log` | callable or `None` | Receives each `lint cache: ...` line (size against budget, prune, clear, removal). |
+| `log` | callable or `None` | Receives each `lint cache: ...` line (size against the cap, prune, floor warning, removal of another toolchain's directory, a move from RAM). |
 
 Yields (str) the directory to pass as `CARGO_TARGET_DIR`:
 1. `HAMS_LINT_NO_CACHE=1`: a new throwaway directory, deleted when the block ends;
 2. a `CARGO_TARGET_DIR` already in `environ`: that directory, untouched (never pruned or locked);
-3. otherwise the named directory, after `prepare_cargo_target`: unused directories of the base removed; when the whole
-   tree is over `cargo_gb` or the disk under `free_floor_gb`, other directories removed least recently used first (only
-   ones whose lock is free; a locked one is never touched); then this directory pruned (incremental data first, then whole
-   units, oldest first, to 80 % of what is left of the budget), and cleared when that is not enough. It never raises for lack of space.
+3. the named directory does not exist yet and its disk is under `free_floor_gb` (`floor_refuses`): a scratch directory, deleted
+   when the block ends, and a `WARNING` line; the new copy goes without, no room is made for it;
+4. otherwise the named directory (each lint slot its own, `-sK`), after `prepare_cargo_target`: a directory of the base whose name
+   holds another toolchain and that was unused for 14 days is removed (`drop_unused_dirs`; never one of the current toolchain, never
+   a warm_build layer); a same-named directory an older version left in RAM is moved in when this one holds no build (`adopt_ram_dir`);
+   when this directory is over `cargo_gb` (the cap of this one directory) it is pruned (incremental data first, then whole units,
+   oldest first, to 80 % of the cap). It is never cleared and no other directory is removed to make room (2026-12-29); a disk under
+   the floor only prints a `WARNING` line. It never raises for lack of space.
 
 Special concerns: holds the exclusive flock `<dir>.lock` from before the prune until the block ends, so a second build in the
 same directory waits and a prune never runs under a live build; blocks while another holder has it. The budget is the
@@ -648,14 +652,16 @@ Odoo run (exit 247). `remote_cargo_test.py` now takes the host's Odoo-test lock;
 ## Build and test scratch directories in RAM (`ram_dirs.py`)
 
 Bruce, 2026-11-08: "use this box's spare RAM to cut SSD writes." A Cargo build writes 5-12 GB of target data per job and throws it away; the
-lint Cargo caches and the TMPDIR of a test run (Chrome profiles) are scratch too. `ram_dirs.py` puts them under `/dev/shm` (a tmpfs, capped at
+TMPDIR of a test run (Chrome profiles) is scratch too. `ram_dirs.py` puts them under `/dev/shm` (a tmpfs, capped at
 half of the memory: 63 GB on the 125 GB dev box) when it has room, and on the disk, with a warning on standard error, when it has not.
 
 Rules, all in one module: **never silent** (a refusal prints the free space and the minimum); a machine with less than 64 GB of memory keeps its disk paths
 quietly (`HAMS_RAM_DIRS=1` forces RAM, `HAMS_RAM_DIRS=0` forbids it); every per-job directory carries an owner marker so the sweep can tell a crashed job's from a
 live one; `run_job` stops a job that outgrows its limit or squeezes the free memory. Settings (environment): `HAMS_RAM_DIRS` (`0`, `1`, else auto),
 `HAMS_RAM_ROOT` (another tmpfs or directory; naming one turns the tmpfs check off), `HAMS_RAM_MIN_FREE_GB` (20), `HAMS_RAM_JOB_MAX_GB` (30),
-`HAMS_RAM_HARD_FREE_GB` (5), `HAMS_RAM_LINT_GB` (24: the whole lint cache in RAM). What does not move: anything that must outlive a reboot, and the PostgreSQL data of the test databases. The full pipeline of `test.py`
+`HAMS_RAM_HARD_FREE_GB` (5), `HAMS_RAM_LINT_GB` (24: only reported as `budget_gb` in the usage file; nothing enforces it). What does not move: anything that must outlive a reboot, the PostgreSQL data of the test databases,
+and, since 2026-12-29, the lint Cargo caches, the warm_build layers and overlay directories and every other workspace (no workspace lives in a RAM filesystem; the 24 GB RAM budget
+evicted warm lint directories all day, see the removal lines in `/dev/shm/hams-ram-gc.log`). They live in `<cache>/hams-lint-cargo` on the disk (`lint_cache.cargo_base`). The full pipeline of `test.py`
 (its private namespace) already keeps `/var` and `/tmp` on a memory overlay, so it needs nothing; the move helps the `HAMS_ISOLATED_NS=1` runs on the host.
 Command line: `ram_dirs.py run JOB -- COMMAND...` (the job-end trap), `path JOB` / `release JOB` (a shell's own job), `sweep`, `status`.
 Tests: `test_ram_dirs.py`, `RamCargoBaseTest` in `test_lint_cache.py`, `RamTestTmpdirTests` in `test_test.py`.
@@ -672,7 +678,7 @@ Purpose: the settings every decision reads; built by `policy`. A frozen dataclas
 | `job_max_gb` | float | The size at which `run_job` stops a job whose directory is in RAM; default 30. |
 | `hard_free_gb` | float | The free space of `root` under which `run_job` stops a RAM job; default 5. |
 | `min_ram_gb` | float | Memory size below which `auto` keeps the disk quietly; default 64. |
-| `lint_budget_gb` | float | Total size of `hams-lint-cargo` in RAM; `prune_lint_cache` removes least recently used unused directories above it; default 24 (`HAMS_RAM_LINT_GB`). |
+| `lint_budget_gb` | float | Reported as `lint_cache.budget_gb` by `usage`; nothing removes a directory for it (2026-12-29); default 24 (`HAMS_RAM_LINT_GB`). |
 | `idle_hours` | float | `gc` removes an ownerless job directory idle this long; default 3 (`HAMS_RAM_IDLE_HOURS`). |
 | `keep_hours` | float | The same for a directory of a job that ran with `--keep`; default 6 (`HAMS_RAM_KEEP_HOURS`). |
 | `require_tmpfs` | bool | `root` must be a tmpfs; default True, False when `HAMS_RAM_ROOT` names the root. |
@@ -752,11 +758,6 @@ Purpose: the base TMPDIR of a test run that shares the host (Odoo's temporary fi
 developer can both use it) or `None`: when the run is inside the full pipeline's private namespace (`HAMS_ISOLATED_NS=1` and `HAMS_TEST_LOCK_HELD=1`; its `/var` is a memory overlay that disappears with it, a directory in the host's `/dev/shm` would not), when `place` refuses RAM
 (with a warning), or when the directory cannot be created (warning). Called by `test.py`'s `default_test_tmpdir`. Argument `create` (bool): False only names the directory without creating it (the start-up sweep of a full-pipeline run runs on the host before its namespace and needs no directory).
 
-### `[@ANCHOR: ram_dirs:lint_cargo_base]` `lint_cargo_base(environ=None, pol=None)`
-
-Purpose: the base of the lint Cargo caches (`lint_cache.cargo_base`). Returns `/dev/shm/hams-lint-cargo` or `None`. `None` when `XDG_CACHE_HOME` is set (the caller chose a cache location; the tests and the remote
-runners do) and when `place` refuses RAM (with a warning). Creates nothing. The caches there are budgeted like the disk ones (`lint_cache`), and a directory unused for `LINT_UNUSED_DAYS` (2) days is removed. They are lost at a reboot, which costs one cold build.
-
 ### `[@ANCHOR: ram_dirs:under_ram_root]` `under_ram_root(path, pol=None, environ=None)`
 
 Purpose: says by name whether `path` is below the RAM root, without touching the file system. Returns bool. `lint_cache` uses it to skip adopting a 31 GB legacy directory into RAM and to age RAM caches faster.
@@ -808,7 +809,7 @@ Purpose: appends `time removed NAME SIZE GB idle H h owner pid P (program): reas
 ### `[@ANCHOR: ram_dirs:gc]` `gc(pol=None, environ=None, say=None, now=time.time, remove=None, proc_root="/proc", dry_run=False)`
 
 Purpose: garbage collection of the RAM root, run at the start of every `run` and by `status`, by `ram_dirs.py gc [--dry-run]` and, when someone enables it, by the user timer `ram_dirs_units/hams-ram-dirs-gc.timer` (every 30 minutes; the files are not installed or enabled by anything: `mkdir -p ~/.config/systemd/user && cp tools/ram_dirs_units/hams-ram-dirs-gc.* ~/.config/systemd/user/ && systemctl --user daemon-reload && systemctl --user enable --now hams-ram-dirs-gc.timer`; adjust the path in the service).
-A `hams-cargo-target-*` directory is removed when its owner is not running AND (its job ended without `--keep`, or nothing in it was modified or read for `idle_hours` (default 3, `HAMS_RAM_IDLE_HOURS`), `keep_hours` (default 6, `HAMS_RAM_KEEP_HOURS`) for a `--keep` job) AND no process refers to it (`references`). A directory whose owner is alive is never touched. The lint cache `hams-lint-cargo` has no age limit; when over `lint_budget_gb` it is trimmed by `prune_lint_cache`. Every removal is said and logged (`log_removal`) with name, size, idle time, owner and reason. Returns `[(name, bytes, reason)]`; with `dry_run` nothing is removed or logged. Never raises.
+A `hams-cargo-target-*` directory is removed when its owner is not running AND (its job ended without `--keep`, or nothing in it was modified or read for `idle_hours` (default 3, `HAMS_RAM_IDLE_HOURS`), `keep_hours` (default 6, `HAMS_RAM_KEEP_HOURS`) for a `--keep` job) AND no process refers to it (`references`). A directory whose owner is alive is never touched. The lint Cargo directories an older version left in `hams-lint-cargo` are never removed here, whatever their size or age (2026-12-29: warm builds are not thrown out for space); `lint_cache.adopt_ram_dir` moves each to the disk when its name is next used. Every removal is said and logged (`log_removal`) with name, size, idle time, owner and reason. Returns `[(name, bytes, reason)]`; with `dry_run` nothing is removed or logged. Never raises.
 
 ### `[@ANCHOR: ram_dirs:describe_owner]` `describe_owner(path, now=time.time, proc_root="/proc")`
 
@@ -843,7 +844,7 @@ Purpose: removal that cannot be turned against us. Removes the tree at `path`; a
 
 ### `[@ANCHOR: ram_dirs:sweep]` `sweep(pol=None, environ=None, say=None, now=time.time, remove=remove_tree)`
 
-Purpose: the clean-up of jobs that could not clean up after themselves (SIGKILL, power cut, an agent that forgot). Called at the start of every `run_job` and `path`, by `ram_dirs.py sweep`, before a lint build in a RAM directory (`lint_cache.prepare_cargo_target`) and when a test run picks the RAM TMPDIR (`test.py` `default_test_tmpdir`), so any later RAM user frees what a crashed job left.
+Purpose: the clean-up of jobs that could not clean up after themselves (SIGKILL, power cut, an agent that forgot). Called at the start of every `run_job` and `path`, by `ram_dirs.py sweep` and when a test run picks the RAM TMPDIR (`test.py` `default_test_tmpdir`), so any later RAM user frees what a crashed job left.
 
 | Argument | Type | Meaning |
 |---|---|---|
@@ -860,27 +861,13 @@ user's) is reported with the `sudo rm -rf` line and the sweep goes on. Never rai
 
 Purpose: the size measure of the guard. Returns the sum of the file sizes under `path` in bytes (links not followed; files that vanish while walking are skipped), 0 if it does not exist. Cost: one `lstat` per file, about 0.1 s for a relay target; called every `interval` seconds by `run_job`.
 
-### `[@ANCHOR: ram_dirs:prune_lint_cache]` `prune_lint_cache(base, keep=None, pol=None, environ=None, say=None, remove=remove_tree)`
-
-Purpose: the total budget of the lint Cargo caches in RAM. Four lint slots, two repositories and the relay export test once made 11 directories and 37 GB (2026-11-08); the per-directory `cargo_gb` cap does not bound the sum.
-
-| Argument | Type | Meaning |
-|---|---|---|
-| `base` | str | `/dev/shm/hams-lint-cargo`. |
-| `keep` | str or `None` | The directory about to be built in; never removed. |
-| `pol`, `environ` | | As in `place`; the budget is `pol.lint_budget_gb`. |
-| `say` | callable | Receives one `lint cache: removed ...` line per directory. |
-| `remove` | callable | The removal (default `remove_tree`). |
-
-Returns `[(name, bytes)]` removed. Directories go whole, least recently used first (`.last_used`), until the total is within the budget. A directory is skipped when a live lint run holds its exclusive lock `<dir>.lock` (lint_cache takes it for a whole build; the prune takes it without waiting and holds it during the removal), so a build in progress is never touched, and the lock is the liveness test. May leave the total above the budget when everything else is in use. Called by `lint_cache.prepare_cargo_target` before every build. Never raises.
-
 ### `[@ANCHOR: ram_dirs:usage]` `usage(pol=None, environ=None, now=time.time)`
 
 Purpose: the numbers a status display shows. Returns a dict: `time` (epoch seconds), `root`, `total_gb`, `used_gb`, `free_gb`, `min_free_gb`, `hard_free_gb`, `lint_cache` (`budget_gb`, `used_gb`, `dirs`: list of `{name, gb, in_use}`), `jobs` (list of `{name, gb, owner}` for `hams-cargo-target-*`), `test_tmp_gb`. Walks the cache (about a second for 24 GB); never raises.
 
 ### `[@ANCHOR: ram_dirs:write_usage]` `write_usage(pol=None, environ=None)`
 
-Purpose: publishes `usage()` as `/dev/shm/hams-ram-usage.json` (mode 0644, written through a temporary file and renamed, so a reader never sees half a file). Called after each lint prune, and at the start and end of `run_job`; `ram_dirs.py usage` prints it and writes it. Returns the path or `None` when it cannot be written (another account owns the existing file, the root is missing): a display file never fails a build.
+Purpose: publishes `usage()` as `/dev/shm/hams-ram-usage.json` (mode 0644, written through a temporary file and renamed, so a reader never sees half a file). Called at the start and end of `run_job`; `ram_dirs.py usage` prints it and writes it. Returns the path or `None` when it cannot be written (another account owns the existing file, the root is missing): a display file never fails a build.
 
 ### `[@ANCHOR: ram_dirs:guard_verdict]` `guard_verdict(size_bytes, free_now_gb, pol, in_ram)`
 
@@ -944,12 +931,13 @@ process, and prints the path; for a shell that cannot wrap its command: `export 
 
 ### `[@ANCHOR: lint_cache:disk_cargo_base]` `disk_cargo_base(environ=None)`
 
-Purpose: the disk location of the lint Cargo caches, `<cache>/hams-lint-cargo` (`XDG_CACHE_HOME` or `~/.cache`); where they live when RAM is refused, and where the old ones are. Returns the path (str); creates nothing.
+Purpose: the disk location of the lint Cargo caches, `<cache>/hams-lint-cargo` (`XDG_CACHE_HOME` or `~/.cache`); where they always live (`cargo_base`). Returns the path (str); creates nothing.
 
 ### `[@ANCHOR: lint_cache:cargo_base]` `cargo_base(environ=None)`
 
-Purpose: where the lint Cargo caches live now (`cargo_target_dir`, `named_cargo_session` and the budget all use it). Returns `/dev/shm/hams-lint-cargo` when `ram_dirs.lint_cargo_base` allows it, else `disk_cargo_base`. `lint_cache.py` run alone (`lint_remote.py caches` sends it over standard input)
-has no `ram_dirs` and always answers with the disk path. The budget, the prune and the exclusive lock work the same in RAM; a RAM directory unused for 2 days (not 14) is removed, the whole cache is held to `HAMS_RAM_LINT_GB` (24) by `prune_lint_cache` and reported by a `lint cache: RAM cache X GB of Y GB budget` line, and a legacy directory is never adopted into RAM.
+Purpose: where the lint Cargo caches live (`cargo_target_dir`, `named_cargo_session`, the budget and the relay overlay layers all use it). Returns `disk_cargo_base` for every run, never a RAM path
+(2026-12-29: no workspace lives in a RAM filesystem; the 24 GB RAM budget evicted warm lint directories all day, so those runs built cold). A directory an older version left in `/dev/shm/hams-lint-cargo` is moved to the disk by
+`adopt_ram_dir` the first time its name is used. Creates nothing. Tests: `RamCargoBaseTest`, `FullRunPlacementTests` in `test_lint_cache.py`.
 
 ### `[@ANCHOR: lint_cache:cargo_bases]` `cargo_bases(environ=None)`
 
@@ -961,7 +949,21 @@ Argument: `environ`, a mapping replacing `os.environ`. The RAM base is `<ram roo
 
 Purpose: whether `path` is below the RAM root. Returns bool; False when `ram_dirs` cannot be imported.
 
-Arguments: `path` (any file path) and `environ` (mapping replacing `os.environ`, used to find the RAM root). Uses `ram_dirs.under_ram_root`; no filesystem access, so a path that does not exist is judged by its name alone. Callers pick the RAM rules with it: unused-days limit (`LINT_UNUSED_DAYS`, 2 days, instead of 14), the RAM free-space minimum and the RAM budget. Test: `test_lint_cache.py`.
+Arguments: `path` (any file path) and `environ` (mapping replacing `os.environ`, used to find the RAM root). Uses `ram_dirs.under_ram_root`; no filesystem access, so a path that does not exist is judged by its name alone. Caller: the result cache, which declines a target directory outside the RAM root and the `cargo_bases` (the RAM base still holds what an older version left there). Test: `test_lint_cache.py`.
+
+### `[@ANCHOR: lint_cache:adopt_ram_dir]` `adopt_ram_dir(target_dir, environ=None, say=None)`
+
+Purpose: keep the warm builds an older version made in RAM. Moves `<ram root>/hams-lint-cargo/<name of target_dir>` to `target_dir` on the disk. Returns True when it moved one.
+
+Arguments: `target_dir` (the disk directory about to be built in; it must exist), `environ` (mapping replacing `os.environ`: the RAM root is `ram_dirs.policy(environ).root`, `HAMS_RAM_ROOT` or `/dev/shm`), `say` (callable or `None`, gets one `lint cache: ...` line).
+Moves only when `target_dir` holds no build yet (nothing but its `.last_used` stamp), the RAM directory is a real directory, and its lock `<dir>.lock` is taken without waiting: a check still building there keeps it, and the next run tries again. It copies to `<target_dir>.from-ram` first, renames that to `target_dir`, and removes the RAM directory only after the copy is complete; a copy that fails is removed, the RAM directory stays and the build starts cold. Does nothing when `XDG_CACHE_HOME` is set (a chosen cache location: the tests and the remote runners) or `ram_dirs` is not importable.
+Call while holding `locked(target_dir)`; called by `prepare_cargo_target`. Written 2026-12-29 with the move of the lint caches to the disk (`cargo_base`). Tests: `RamCargoBaseTest` in `test_lint_cache.py`.
+
+### `[@ANCHOR: lint_cache:floor_refuses]` `floor_refuses(target_dir, environ=None)`
+
+Purpose: whether a NEW warm directory may be made. Returns True when `target_dir` does not exist yet and the free space of its disk is under `free_floor_gb` (`budgets(environ)`); False for a directory that exists, whatever the free space.
+
+Arguments: `target_dir` (a managed Cargo directory), `environ` (mapping replacing `os.environ`, for the budget overrides). Creates the parent directory. When it returns True, `cargo_session` and `named_cargo_session` yield a scratch directory from `_unkept_target` instead (`scratch_mkdtemp`, deleted when the block ends, with a `lint cache: WARNING: the disk is under its free-space floor ...` line): the new copy goes without, and no room is made for it by removing another warm directory (2026-12-29). Tests: `CargoBudgetTest` in `test_lint_cache.py`.
 
 ### `[@ANCHOR: test:default_test_tmpdir]` `default_test_tmpdir(environ, directory=DEFAULT_TEST_TMPDIR, create=True)`
 
@@ -1119,7 +1121,7 @@ processes are ignored and removed. Tests: `test_three_runs_hold_three_slots_at_o
 
 Purpose: the persistent Cargo target directory of a repository on this machine: `~/.cache/hams-lint-cargo/<repo>-<rustc release>-<8 hex of rustc -vV>`, with `-sK`
 appended in lint slot K above 1 (`HAMS_LINT_SLOT`, set by `RunLock.acquire`), so runs side by side never share a build directory. Returns the path (str); creates
-nothing. The directory is pruned to the machine's budget (`cache_budgets`) as before. Tests: `test_a_run_in_a_later_slot_gets_its_own_tmpdir_and_environment` in `test_lint_lock.py`.
+nothing. The directory is on the disk for every slot (`cargo_base`) and is pruned to the machine's per-directory cap (`cache_budgets`). Tests: `test_a_run_in_a_later_slot_gets_its_own_tmpdir_and_environment` in `test_lint_lock.py`.
 
 ### `[@ANCHOR: lint_remote:prefer_user_toolchain]` `prefer_user_toolchain(environ=None)`
 
@@ -4746,12 +4748,12 @@ for the cases above. Reads every `.py` file under `root` once (about 5 s for `to
 
 ## Warm build directories for parallel runs (`warm_build.py`)
 
-Written 2026-11-22 (the relay's structural tests had every run wait on one RAM Cargo directory: 96 of 199 lints that day built the relay). A general library: the caller gives a `base` directory, a `key` (project, toolchain, target triple, profile and features; letters, digits, `_` and `.`), `promote` (the run builds exactly main) and points its tool at `run.mount` (`CARGO_TARGET_DIR=<mount>/target`). `with warm_build.Run(base, key, promote) as run:` mounts, for each command run through `run.argv(command)`, an overlay (`unshare -rm`, no root) of the key's read-only layer stack with a fresh upper of its own: no lock between runs. Set `run.passed = True` on success. A passing main run keeps its upper as the new top layer, published as the target text of the symlink `warm-<key>-current` by an atomic rename; any other run's upper is discarded. Mounted runs hold a shared flock on each layer; a layer no stack names, and the directory of a vanished run, is deleted when its exclusive lock can be taken. At `WARM_MAX_LAYERS` (8) a `<key>.draining` flag makes new runs wait up to `WARM_DRAIN_WAIT` (60) s, and a run that ends tries `flatten`: with every layer's exclusive lock it merges the layers into the bottom one in place (whiteouts and opaque directories applied, a `.merging` mark makes a half merge count as no stack) and publishes it alone. `available(base)` probes a real mount; exit code `WARM_MOUNT_FAILED` (125) from `run.argv` commands means the mount failed and the caller should use a plain directory. The mount point `<dirname(base)>/hams-warm-<key>` is the same for every run of a key (tools hash absolute paths) and lies beside `base`; programs that create a directory by renaming a temporary one (cargo does for `target`) fail on an overlay, so create the directories first. Layers sit directly in `base`, so `ram_dirs.prune_lint_cache` counts them in the RAM budget; a large cache may use a `base` on /home (btrfs). Functions: `Run`, `available`, `current_stack`, `publish`, `flatten`, `apply_layer`, `collect_garbage`, `mount_point`. Tests: `test_warm_build.py` (real mounts; skipped where refused), `OverlayTests` in `test_relay_structural.py`. Linux only.
+Written 2026-11-22 (the relay's structural tests had every run wait on one RAM Cargo directory: 96 of 199 lints that day built the relay). A general library: the caller gives a `base` directory, a `key` (project, toolchain, target triple, profile and features; letters, digits, `_` and `.`), `promote` (the run builds exactly main) and points its tool at `run.mount` (`CARGO_TARGET_DIR=<mount>/target`). `with warm_build.Run(base, key, promote) as run:` mounts, for each command run through `run.argv(command)`, an overlay (`unshare -rm`, no root) of the key's read-only layer stack with a fresh upper of its own: no lock between runs. Set `run.passed = True` on success. A passing main run keeps its upper as the new top layer, published as the target text of the symlink `warm-<key>-current` by an atomic rename; any other run's upper is discarded. Mounted runs hold a shared flock on each layer; a layer no stack names, and the directory of a vanished run, is deleted when its exclusive lock can be taken. At `WARM_MAX_LAYERS` (8) a `<key>.draining` flag makes new runs wait up to `WARM_DRAIN_WAIT` (60) s, and a run that ends tries `flatten`: with every layer's exclusive lock it merges the layers into the bottom one in place (whiteouts and opaque directories applied, a `.merging` mark makes a half merge count as no stack) and publishes it alone. `available(base)` probes a real mount; exit code `WARM_MOUNT_FAILED` (125) from `run.argv` commands means the mount failed and the caller should use a plain directory. The mount point `<dirname(base)>/hams-warm-<key>` is the same for every run of a key (tools hash absolute paths) and lies beside `base`; programs that create a directory by renaming a temporary one (cargo does for `target`) fail on an overlay, so create the directories first. Layers sit directly in `base`; relay_structural's `base` is the disk lint base `<cache>/hams-lint-cargo` (never RAM, 2026-12-29), and the layer names hold no toolchain id, so `lint_cache.drop_unused_dirs` never removes one. Functions: `Run`, `available`, `current_stack`, `publish`, `flatten`, `apply_layer`, `collect_garbage`, `mount_point`. Tests: `test_warm_build.py` (real mounts; skipped where refused), `OverlayTests` in `test_relay_structural.py`. Linux only.
 
 [@ANCHOR: warm_build_run]
 `Run(base, key, promote)` is one run's overlay: `run.mount` is the path to put the tool's directories under, and `run.passed` must be set True for a promotion. It waits while a `<key>.draining` flag is fresh (stale after `DRAIN_STALE_SECONDS`).
 
-relay_structural adopts it (`_overlay_group`, `_run_in_overlay`): in RAM by default (`HAMS_LINT_RELAY_OVERLAY=0` off, `=1` forces it elsewhere), key from repository, toolchain and features; the checkout is synced to `<mount>/work` and cargo builds in `<mount>/target`; `_builds_main` (clean checkout at `origin/main`) decides promotion; with no base yet, a run that is not main first builds the base from a detached worktree of `origin/main` (`_bootstrap_base`, under one exclusive lock; a run that finds the lock held goes on cold instead of waiting, 2026-11-30) and never from its own tree. An explicit `CARGO_TARGET_DIR`, `HAMS_LINT_NO_CACHE=1`, no overlay support or a failed mount use the single shared directory as before.
+relay_structural adopts it (`_overlay_group`, `_run_in_overlay`): on by default, on the disk base `lint_cache.cargo_base` (`HAMS_LINT_RELAY_OVERLAY=0` turns it off), key from repository, toolchain and features; the checkout is synced to `<mount>/work` and cargo builds in `<mount>/target`; `_builds_main` (clean checkout at `origin/main`) decides promotion; with no base yet, a run that is not main first builds the base from a detached worktree of `origin/main` (`_bootstrap_base`, in a `hams-relay-base-*` directory beside the base on the disk, under one exclusive lock; a run that finds the lock held goes on cold instead of waiting, 2026-11-30) and never from its own tree. An explicit `CARGO_TARGET_DIR`, `HAMS_LINT_NO_CACHE=1`, no overlay support or a failed mount use the single shared directory as before.
 
 ## The relay's structural tests in lint (`relay_structural.py`)
 
@@ -4795,7 +4797,7 @@ Purpose: keep merge checks of several relay pull requests from compiling the rel
 
 Purpose: the key under which a passing run is recorded and reused. Returns the SHA-256 of the git index entries (mode, blob, path) of every watched directory plus `docs` and `daemons/relay_ca` (what the tests read outside the crate), of `rustc -vV`, of `STRUCTURAL_FILTERS`, `FEATURES` and this file; None (never reuse) when one of those directories has an uncommitted or untracked change, or git or rustc cannot be read. A pass is stored as `<cache>/hams-relay-structural/<key>`; the next run with the same key prints `reused the recorded pass` and exits 0 without a cargo run. A failure is never recorded; `HAMS_LINT_NO_CACHE=1` and `--list` never reuse. Tests: `ReuseTests`.
 
-The step's build goes to `lint_cache.named_cargo_session("relay-structural")`: one warm Cargo directory per lint slot (`-sK`), in RAM when `/dev/shm` has room, under the machine's disk budget, locked while it builds. Exit 0 and `relay structural tests: N tests of M filters
+The step's build goes to `lint_cache.named_cargo_session("relay-structural")`: one warm Cargo directory per lint slot (`-sK`), on the disk, under the machine's per-directory cap, locked while it builds; that plain path is used when the overlay is off or unavailable (above). Exit 0 and `relay structural tests: N tests of M filters
 passed` on success; 1 and the test output on failure, on a build failure, or on a shrunken group; 0 and a line saying so when the repository has no relay crate.
 
 ### `[@ANCHOR: gate_canary:parse_cargo_failures]` `parse_cargo_failures(text)`

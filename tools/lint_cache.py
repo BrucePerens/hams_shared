@@ -19,22 +19,24 @@ CARGO TARGET DIRECTORIES
     exclusively for the whole of prune + build. Cargo has its own lock on the directory, so two builds
     never corrupt it either way; this one also guarantees that a prune never runs under a live build.
   * BUDGET, per machine, from `cache_budgets` in lint_machines.json (the machine name is
-    HAMS_LINT_MACHINE, `devbox` when unset): `cargo_gb` is the cap of the WHOLE `hams-lint-cargo` tree
-    (every repository, toolchain and lint slot together), `free_floor_gb` the free space the filesystem must keep. Enforced
-    BEFORE every build by `prepare_cargo_target`: tree over budget or disk under the floor, first remove OTHER directories,
-    least recently used first, only ones whose lock `flock -n` takes at once (a locked directory belongs to a live build and is
-    never touched); then prune the run's own directory to what is left of the budget; if that is not enough, clear it and build
-    cold. Not checked mid-run: a build can still grow past the budget until the next run starts.
-    It never fails the run for lack of space.
+    HAMS_LINT_MACHINE, `devbox` when unset): `cargo_gb` is the cap of ONE directory, `free_floor_gb` the free space the
+    filesystem should keep. Enforced BEFORE every build by `prepare_cargo_target`: a directory over its cap loses its least
+    recently used units (`prune_cargo_target`); it is never cleared, and no other directory is removed to make room (2026-12-29:
+    warm copies are not thrown out for space). A disk under the floor prints a WARNING, and a directory that does not exist yet is
+    not made then (`floor_refuses`: that build runs in a scratch directory deleted afterwards). Not checked mid-run: a build can
+    still grow past the cap until the next run starts. It never fails the run for lack of space.
+  * ON THE DISK, never in RAM (2026-12-29): `cargo_base` is `<cache>/hams-lint-cargo`. A directory an older version left in
+    `/dev/shm/hams-lint-cargo` is moved to the disk by `adopt_ram_dir` the first time its name is used.
   * PRUNING is least-recently-used by whole compilation unit. A unit is every file that carries one
     16-hex-digit cargo unit hash within a profile directory (`deps/`, `.fingerprint/`, `build/`,
     `incremental/`); deleting all of them together leaves cargo a clean "not built" unit instead of
     a half-deleted one. Use time is max(atime, mtime). Pruning stops at 80 % of the budget so the next
     build does not prune again.
-  * A directory whose toolchain (or repository) is no longer used for UNUSED_DAYS days is removed.
+  * A directory whose name holds ANOTHER toolchain than the current one and that was not used for UNUSED_DAYS days is removed
+    (`drop_unused_dirs`). A directory of the current toolchain, or one whose name holds no toolchain (a warm_build layer), never is.
   * HAMS_LINT_NO_CACHE=1 (run_linters.py --no-cache) builds in a throwaway directory.
   * NAMED DIRECTORIES: a test that compiles (the relay export test) takes `named_cargo_session(name)`, a directory
-    `<cache>/hams-lint-cargo/<name>-<rustc>` under the same budget, LRU pruning, lock and unused-days rule.
+    `<cache>/hams-lint-cargo/<name>-<rustc>` under the same cap, LRU pruning, lock, floor and unused-days rule.
 
 OTHER CACHES the lint and test steps leave outside the budget (`other_caches`) are only reported by `show`, never
 pruned: a mirror, a test source tree, a browser download and container root file systems the builds need.
@@ -54,6 +56,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -85,21 +88,16 @@ def cache_root(environ=None):
 
 # [@ANCHOR: lint_cache:disk_cargo_base]
 def disk_cargo_base(environ=None):
-    """`<cache>/hams-lint-cargo` on the disk: where the Cargo caches live when RAM is refused (see `cargo_base`)."""
+    """`<cache>/hams-lint-cargo` on the disk: where the Cargo caches live (see `cargo_base`)."""
     return os.path.join(cache_root(environ), "hams-lint-cargo")
 
 
 # [@ANCHOR: lint_cache:cargo_base]
 def cargo_base(environ=None):
-    """`/dev/shm/hams-lint-cargo` when `ram_dirs.lint_cargo_base` allows RAM (a big machine with room, no explicit
-    XDG_CACHE_HOME), else `disk_cargo_base`. A refusal prints a warning (once per process).
-
-    A full run (FULL_RUN_ENV) always uses the disk: in RAM the per-merge runs evicted its directories between runs, so every
-    full run built cold and clippy was stopped at its time limit (2026-12-28). The disk tree has its own budget and free floor."""
-    environ = os.environ if environ is None else environ
-    if environ.get(FULL_RUN_ENV) == "1":
-        return disk_cargo_base(environ)
-    return (ram_dirs.lint_cargo_base(environ) if ram_dirs else None) or disk_cargo_base(environ)
+    """`<cache>/hams-lint-cargo`, on the disk, for every run. Never RAM (2026-12-29: no workspace lives in a RAM filesystem; the RAM
+    budget evicted warm build directories all day, and every one of those runs built cold). A directory that an older version left in
+    `/dev/shm/hams-lint-cargo` is moved here the first time its name is used (`adopt_ram_dir`)."""
+    return disk_cargo_base(environ)
 
 
 # [@ANCHOR: lint_cache:in_ram]
@@ -444,9 +442,11 @@ def prune_cargo_target(target_dir, max_bytes, stop_fraction=PRUNE_TARGET_FRACTIO
     return before, dir_bytes(target_dir), removed
 
 
-def drop_unused_dirs(base, keep, days=UNUSED_DAYS, now=None):
-    """Remove directories of `base` (never `keep`) not used for `days` days. A directory's last use is the mtime
-    of its `.last_used` stamp (touched by prepare_cargo_target), else of the directory. Returns the names."""
+def drop_unused_dirs(base, keep, days=UNUSED_DAYS, now=None, current=None):
+    """Remove the directories of `base` (never `keep`) that were built by another toolchain than `current` (a `toolchain_id`; the name
+    of a managed directory holds its toolchain's) and not used for `days` days. A directory whose name holds `current`, or no toolchain
+    at all (a warm_build layer), is never removed here. A directory's last use is the mtime of its `.last_used` stamp (touched by
+    prepare_cargo_target), else of the directory. Returns the names."""
     now = time.time() if now is None else now
     gone = []
     try:
@@ -456,6 +456,9 @@ def drop_unused_dirs(base, keep, days=UNUSED_DAYS, now=None):
     for name in names:
         full = os.path.join(base, name)
         if full == keep or not os.path.isdir(full) or name.endswith(".lock"):
+            continue
+        named = TOOLCHAIN_IN_NAME_RE.search(name)
+        if not named or not current or named.group(0) == current:
             continue
         stamp = os.path.join(full, ".last_used")
         try:
@@ -471,43 +474,40 @@ def drop_unused_dirs(base, keep, days=UNUSED_DAYS, now=None):
     return gone
 
 
-def _last_used(full):
-    stamp = os.path.join(full, ".last_used")
-    try:
-        return os.stat(stamp if os.path.exists(stamp) else full).st_mtime
-    except OSError:
-        return 0
+TOOLCHAIN_IN_NAME_RE = re.compile(r"\d+\.\d+\.\d+(?:-[\w.]+?)?-[0-9a-f]{8}")  # a toolchain_id: `1.96.0-fa990aef`, `1.85.0-nightly-0123abcd`
 
 
-def prune_other_dirs(base, keep, max_bytes, floor_bytes, say=None):
-    """Tree-wide budget: `max_bytes` covers every directory of `base`, `floor_bytes` is the free space to keep. While the
-    tree (with `keep`, the run's own directory) is over budget or the disk under the floor, remove OTHER directories, least
-    recently used first, only those whose lock can be taken without waiting (a locked one is never touched).
-    Returns (names removed, bytes the other directories still hold)."""
-    try:
-        names = [n for n in os.listdir(base) if not n.endswith(".lock") and os.path.isdir(os.path.join(base, n))]
-    except OSError:
-        return [], 0
-    sizes = {n: dir_bytes(os.path.join(base, n)) for n in names}
-    own = os.path.basename(keep.rstrip(os.sep))
-    free = free_bytes(base)
-    gone = []
-    for name in sorted((n for n in names if n != own), key=lambda n: _last_used(os.path.join(base, n))):
-        total = sum(sizes.values())
-        if total <= max_bytes and (free is None or free >= floor_bytes):
-            break
-        full = os.path.join(base, name)
-        with locked(full, exclusive=True, wait=False) as held:
-            if not held:
-                continue
-            shutil.rmtree(full, ignore_errors=True)
-            shutil.rmtree(os.path.join(cache_root(), "hams-lint", "work", name), ignore_errors=True)
-        freed = sizes.pop(name)
-        gone.append(name)
-        free = None if free is None else free + freed
-        if say:
-            say(f"lint cache: removed {name} ({freed / GB:.1f} GB, tree over budget or disk under the floor; least recently used first)")
-    return gone, sum(v for n, v in sizes.items() if n != own)
+# [@ANCHOR: lint_cache:adopt_ram_dir]
+def adopt_ram_dir(target_dir, environ=None, say=None):
+    """Move the directory of the same name that an older version built in RAM (`/dev/shm/hams-lint-cargo/<name>`) to `target_dir` on the
+    disk, so the warm build is kept. Only when `target_dir` holds no build yet, and only while holding the RAM directory's lock, taken
+    without waiting: a check that still builds in the RAM directory keeps it, and the move is tried again by the next run. The RAM
+    directory is removed after its copy is complete (a copy that fails is removed instead, and the RAM one stays). Call while holding
+    `locked(target_dir)`. Returns True when it moved one."""
+    environ = os.environ if environ is None else environ
+    if not ram_dirs or environ.get("XDG_CACHE_HOME"):
+        return False
+    old = os.path.join(ram_dirs.policy(environ).root, ram_dirs.LINT_CARGO_NAME, os.path.basename(target_dir.rstrip(os.sep)))
+    if not os.path.isdir(old) or os.path.islink(old) or any(name != ".last_used" for name in os.listdir(target_dir)):
+        return False
+    with locked(old, exclusive=True, wait=False) as held:
+        if not held:
+            return False
+        incoming = target_dir.rstrip(os.sep) + ".from-ram"
+        shutil.rmtree(incoming, ignore_errors=True)
+        try:
+            shutil.copytree(old, incoming, symlinks=True)
+        except (OSError, shutil.Error) as error:
+            shutil.rmtree(incoming, ignore_errors=True)
+            if say:
+                say(f"lint cache: {old} was not moved to the disk ({str(error)[:200]}); it stays, and this build starts cold")
+            return False
+        shutil.rmtree(target_dir, ignore_errors=True)
+        os.rename(incoming, target_dir)
+        shutil.rmtree(old, ignore_errors=True)
+    if say:
+        say(f"lint cache: moved the warm build {old} to {target_dir} (no workspace in RAM)")
+    return True
 
 
 # [@ANCHOR: lint_cache:prepare_cargo_target]
@@ -538,40 +538,26 @@ def _prepare_cargo_target(target_dir, environ=None, log=None, budget=None):
         os.utime(os.path.join(target_dir, ".last_used"))
     except OSError:
         pass
-    if in_ram(target_dir, environ):
-        ram_dirs.sweep(environ=environ, say=lambda text: say(f"lint cache: {text}"))  # crashed jobs' directories free their memory first
-        ram_dirs.prune_lint_cache(os.path.dirname(target_dir), keep=target_dir, environ=environ, say=lambda text: say(text))
-        pol = ram_dirs.policy(environ)
-        used = ram_dirs.tree_bytes(os.path.dirname(target_dir)) / GB
-        say(f"lint cache: RAM cache {used:.1f} GB of {pol.lint_budget_gb:g} GB budget in {os.path.dirname(target_dir)}, "
-            f"{(ram_dirs.free_gb(pol.root) or 0):.0f} GB free in {pol.root}")
-        ram_dirs.write_usage(pol)
-    days = ram_dirs.LINT_UNUSED_DAYS if in_ram(target_dir, environ) else UNUSED_DAYS
-    for name in drop_unused_dirs(os.path.dirname(target_dir), keep=target_dir, days=days):
-        say(f"lint cache: removed {name} (unused for {days} days)")
+    adopt_ram_dir(target_dir, environ, say)
+    try:
+        open(os.path.join(target_dir, ".last_used"), "a").close()
+    except OSError:
+        pass
+    # Only a directory of ANOTHER toolchain goes by age (its successor is the directory being prepared). A warm directory of the
+    # current toolchain is never removed to make room, however long it sat unused and however full the disk is (2026-12-29).
+    for name in drop_unused_dirs(os.path.dirname(target_dir), keep=target_dir, days=UNUSED_DAYS, current=toolchain_id(environ)):
+        say(f"lint cache: removed {name} (another toolchain's, unused for {UNUSED_DAYS} days)")
     max_bytes = int(budget["cargo_gb"] * GB)
-    floor_gb = ram_dirs.policy(environ).min_free_gb if in_ram(target_dir, environ) else budget["free_floor_gb"]  # RAM: its own minimum
-    floor = int(floor_gb * GB)
-    if not in_ram(target_dir, environ):  # RAM has its own tree budget (ram_dirs.prune_lint_cache)
-        # The budget covers the whole tree, the run's own directory included: take other directories out first.
-        _gone, others = prune_other_dirs(os.path.dirname(target_dir), target_dir, max_bytes, floor, say=say)
-        max_bytes = max(0, max_bytes - others)  # what is left of the tree budget for this directory
+    floor = int(budget["free_floor_gb"] * GB)
     size = dir_bytes(target_dir)
     free = free_bytes(target_dir)
-    say(f"lint cache: cargo target {target_dir} {size / GB:.1f} GB of {max_bytes / GB:.1f} GB left of {budget['cargo_gb']:g} GB (tree), {(free or 0) / GB:.0f} GB free (floor {floor_gb:g} GB)")
-    low_space = free is not None and free < floor
-    if size > max_bytes or low_space:
-        goal = max_bytes
-        if low_space:
-            # Free what the floor lacks: the directory has to shrink by at least the shortfall.
-            goal = min(goal, max(0, size - (floor - free)))
-        before, after, removed = prune_cargo_target(target_dir, goal)
+    say(f"lint cache: cargo target {target_dir} {size / GB:.1f} GB of {budget['cargo_gb']:g} GB (this directory), {(free or 0) / GB:.0f} GB free (floor {budget['free_floor_gb']:g} GB)")
+    if free is not None and free < floor:
+        say(f"lint cache: WARNING: the disk is under its free-space floor ({free / GB:.0f} GB free). No warm directory is removed for that; a new directory is not kept (`floor_refuses`).")
+    if size > max_bytes:
+        # The directory's own cap: its least recently used build units go (old versions of dependencies, never the whole directory).
+        before, after, removed = prune_cargo_target(target_dir, max_bytes)
         say(f"lint cache: pruned {removed} unit(s), {before / GB:.1f} -> {after / GB:.1f} GB (least recently used first)")
-        free = free_bytes(target_dir)
-        if after > max_bytes or (low_space and free is not None and free < floor):
-            shutil.rmtree(target_dir, ignore_errors=True)
-            os.makedirs(target_dir, exist_ok=True)
-            say("lint cache: still over budget or under the free-space floor; cleared the directory (this build is cold)")
     return lines
 
 
@@ -657,6 +643,29 @@ def tmp_growth_report(before, tmp=None, limit_bytes=500 * 1024 * 1024):
     return f"[!] /tmp grew by {total / 1e6:.0f} MB during this run (limit {limit_bytes / 1e6:.0f} MB): {listing}. Scratch belongs under {scratch_root() or 'the disk'}; remove these once their jobs are done."
 
 
+# [@ANCHOR: lint_cache:floor_refuses]
+def floor_refuses(target_dir, environ=None):
+    """True when `target_dir` does not exist yet and its disk is under the free-space floor (`budgets`): this build is not kept (it runs
+    in a directory deleted afterwards, `_unkept_target`). The room for a new warm directory is never made by removing another one."""
+    if os.path.isdir(target_dir):
+        return False
+    parent = os.path.dirname(target_dir.rstrip(os.sep))
+    os.makedirs(parent, exist_ok=True)
+    free = free_bytes(parent)
+    return free is not None and free < budgets(environ)["free_floor_gb"] * GB
+
+
+@contextlib.contextmanager
+def _unkept_target(name, target_dir, environ, log):
+    scratch = scratch_mkdtemp(f"hams-{name}-unkept-cargo-", environ)
+    try:
+        if log:
+            log(f"lint cache: WARNING: the disk is under its free-space floor: {target_dir} is not made, this build runs cold in {scratch} and is not kept")
+        yield scratch
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+
+
 # [@ANCHOR: lint_cache:cargo_session]
 @contextlib.contextmanager
 def cargo_session(environ=None, log=None):
@@ -683,9 +692,13 @@ def cargo_session(environ=None, log=None):
         # The dispatcher names the directory with ITS toolchain; this host may run another (a runner is a different
         # machine): the name is derived again here, so one toolchain on one machine is one directory.
         target = cargo_target_dir(repo, environ)
+    if floor_refuses(target, environ):
+        with _unkept_target(repo or "lint", target, environ, log) as scratch:
+            yield scratch
+        return
     with locked(target, exclusive=True) as held:
         _require_lock(held, target)
-        adopted = None if in_ram(target, environ) else adopt_legacy_dir(target, environ)
+        adopted = adopt_legacy_dir(target, environ)
         if adopted and log:
             log(f"lint cache: adopted the old shared directory {adopted} as {target} (its incremental data is pruned first)")
         prepare_cargo_target(target, environ, log)
@@ -707,9 +720,10 @@ def _note_lock_wait(path, begin, end=None):
 @contextlib.contextmanager
 def named_cargo_session(name, environ=None, log=None):
     """Context for a test that builds with cargo (the relay export test): yields the Cargo target directory to use
-    for it, `<cache>/hams-lint-cargo/<name>-<rustc>`, with the machine's budget enforced (LRU prune, then clear;
-    never a failure) and the exclusive lock held until the block ends. A `CARGO_TARGET_DIR` set by the caller is
-    yielded untouched; HAMS_LINT_NO_CACHE=1 yields a throwaway directory deleted afterwards."""
+    for it, `<cache>/hams-lint-cargo/<name>-<rustc>`, with the directory's cap enforced (LRU prune of units, never a
+    clear, never a failure) and the exclusive lock held until the block ends. A `CARGO_TARGET_DIR` set by the caller is
+    yielded untouched; HAMS_LINT_NO_CACHE=1 yields a throwaway directory deleted afterwards, and so does a directory that does not exist
+    yet on a disk under the free-space floor (`floor_refuses`)."""
     environ = os.environ if environ is None else environ
     if environ.get(FULL_RUN_ENV) == "1":
         name += "-full"  # a round or main lint (a full run) has its own directory and lock: merge_pr's batch lints hold the shared one for hours
@@ -726,10 +740,10 @@ def named_cargo_session(name, environ=None, log=None):
         yield environ["CARGO_TARGET_DIR"]
         return
     target = cargo_target_dir(name, environ)
-    if in_ram(target, environ):
-        # In RAM one directory serves every slot: the exclusive lock below already makes concurrent builds take turns, and four
-        # copies of a 4.5 GB dependency build cost 13.5 GB of memory (measured 2026-11-08).
-        target = cargo_target_dir(name, dict(environ, HAMS_LINT_SLOT="1"))
+    if floor_refuses(target, environ):
+        with _unkept_target(name, target, environ, log) as scratch:
+            yield scratch
+        return
     limit = float(environ.get("HAMS_LINT_CARGO_LOCK_WAIT") or CARGO_LOCK_WAIT_SECONDS)
     started = time.monotonic()
     wait_file = environ.get("HAMS_LINT_LOCK_WAIT_FILE")  # the parent step's wall limit does not count the wait (hang_guard.run_limited)

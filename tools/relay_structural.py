@@ -14,7 +14,8 @@ runs the same `run_linters.py --changed`). The whole suite stays out of lint (it
 
 `STRUCTURAL_FILTERS` is the one place the group is named: each entry is a substring of a Rust test path (`module::test`), as `cargo test` filters work. Before it
 runs anything the step lists the tests (`cargo test -- --list`) and FAILS when a filter matches no test, so a renamed or deleted module can never leave the group
-quietly smaller. The build goes to `lint_cache.named_cargo_session("relay-structural")`: one warm Cargo directory per lint slot, in RAM when `/dev/shm` has room.
+quietly smaller. The build goes to `lint_cache.named_cargo_session("relay-structural")`: one warm Cargo directory per lint slot, on the disk
+(`lint_cache.cargo_base`). By default (`HAMS_LINT_RELAY_OVERLAY` not `0`) the group runs in a `warm_build` overlay over the warm layers of main, on the same disk base.
 It is built and run from a copy of the checkout at a fixed path (`lint_cache.work_checkout`): cargo hashes absolute paths into its fingerprints, so the relay was recompiled for every worktree.
 """
 
@@ -235,12 +236,8 @@ def _overlay_group(repo_root):
     environ = os.environ
     if environ.get("CARGO_TARGET_DIR") or environ.get("HAMS_LINT_NO_CACHE") == "1" or environ.get("HAMS_LINT_RELAY_OVERLAY") == "0":
         return None
-    base = lint_cache.cargo_base(environ)
-    if environ.get("HAMS_LINT_RELAY_OVERLAY") != "1" and not lint_cache.in_ram(base, environ):
-        return None
+    base = lint_cache.cargo_base(environ)  # on the disk: the layers, each run's upper directory and the mount point beside it
     os.makedirs(base, exist_ok=True)
-    if lint_cache.ram_dirs and lint_cache.in_ram(base, environ):
-        lint_cache.ram_dirs.prune_lint_cache(base, environ=environ)
     if not warm_build.available(base, environ):
         return None
     key = "relay" + hashlib.sha256(("%s|%s|%s" % (lint_exec.repo_name(repo_root), lint_cache.toolchain_id(environ), FEATURES)).encode()).hexdigest()[:12]
@@ -275,7 +272,7 @@ def _bootstrap_base(base, key, repo_root, environ):
         if warm_build.current_stack(base, key):
             return  # another run built it since the caller looked
         parent = os.path.dirname(os.path.abspath(repo_root))
-        scratch = tempfile.mkdtemp(prefix="hams-relay-base-", dir=os.path.dirname(os.path.abspath(base)) if lint_cache.in_ram(base, environ) else None)
+        scratch = tempfile.mkdtemp(prefix="hams-relay-base-", dir=os.path.dirname(os.path.abspath(base)))  # beside the base, on the disk
         main_root = os.path.join(scratch, os.path.basename(os.path.abspath(repo_root)))
         try:
             if _run(["git", "worktree", "add", "--detach", main_root, sha.stdout.strip()], repo_root, None).returncode != 0:
