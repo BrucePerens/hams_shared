@@ -45,6 +45,7 @@ import os
 import pwd
 import re
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -260,13 +261,25 @@ class Context:
 
     def run(self, argv: list, timeout: float, ok_codes=(0,), label: str = "") -> subprocess.CompletedProcess:
         label = label or os.path.basename(argv[0])
+        # Its own process group, killed as a whole on a timeout: killing only the direct child left pgbackrest's restore worker
+        # running, still holding the stanza's restore lock and writing into the scratch directory (the next restore then failed
+        # with "exit 50: is another pgBackRest process running?").
         try:
-            proc = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL,
-                                  env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "LC_ALL": "C", "HOME": os.environ.get("HOME", "/")})
+            child = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, stdin=subprocess.DEVNULL,
+                                     start_new_session=True,
+                                     env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "LC_ALL": "C", "HOME": os.environ.get("HOME", "/")})
         except FileNotFoundError:
             raise StageFailed(f"{label} not found") from None
-        except subprocess.TimeoutExpired:
-            raise StageFailed(f"{label} timed out after {int(timeout)} s") from None
+        try:
+            stdout, stderr = child.communicate(timeout=timeout)
+        except BaseException as exc:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(child.pid, signal.SIGKILL)
+            child.communicate()
+            if isinstance(exc, subprocess.TimeoutExpired):
+                raise StageFailed(f"{label} timed out after {int(timeout)} s") from None
+            raise
+        proc = subprocess.CompletedProcess(argv, child.returncode, stdout, stderr)
         proc.stdout, proc.stderr = self.scrub(proc.stdout or ""), self.scrub(proc.stderr or "")
         if proc.returncode not in ok_codes:
             raise StageFailed(f"{label} exit {proc.returncode}: {last_line(proc.stderr or proc.stdout)}")

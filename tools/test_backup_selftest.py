@@ -9,6 +9,7 @@ fingerprint mismatch and an empty repository each FAIL, and an empty repository 
 Nothing here touches a real backup key or repository: every key is a throwaway string written into a temporary directory.
 """
 
+import fcntl
 import getpass
 import io
 import json
@@ -16,6 +17,7 @@ import os
 import shutil
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -534,6 +536,35 @@ class ConfigAndHelperTests(unittest.TestCase):
     def test_key_stage_needs_keys(self):
         with self.assertRaises(bs.ConfigurationError):
             self.load(stages=["key_fingerprint"])
+
+    def test_a_timed_out_command_takes_its_worker_processes_with_it(self):
+        """pgbackrest restore forks a worker that inherits its lock; killing only the main process on a timeout left the worker holding
+        the restore lock, and the next restore failed with "exit 50: is another pgBackRest process running?" (merge runs, 2026-12-29)."""
+        tmp = tempfile.mkdtemp(prefix="bsk-")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        lock_path = os.path.join(tmp, "restore.lock")
+        ready = os.path.join(tmp, "ready")
+        # The main process takes the lock, forks a worker with its own stdio (as pgbackrest's worker has) that keeps the inherited lock,
+        # and both sleep past the timeout.
+        script = ("import fcntl, os, sys, time\n"
+                  f"fd = os.open({lock_path!r}, os.O_RDWR | os.O_CREAT)\n"
+                  "fcntl.flock(fd, fcntl.LOCK_EX)\n"
+                  "if os.fork() == 0:\n"
+                  "    null = os.open(os.devnull, os.O_RDWR)\n"
+                  "    for std in (0, 1, 2):\n"
+                  "        os.dup2(null, std)\n"
+                  f"    open({ready!r}, 'w').close()\n"
+                  "    time.sleep(120)\n"
+                  "    os._exit(0)\n"
+                  f"while not os.path.exists({ready!r}):\n"
+                  "    time.sleep(0.05)\n"
+                  "time.sleep(120)\n")
+        ctx = bs.Context(self.load(stages=["preflight"]))
+        with self.assertRaisesRegex(bs.StageFailed, "timed out"):
+            ctx.run([sys.executable, "-c", script], 10, label="locker")
+        self.assertTrue(os.path.exists(ready), "the worker never started; the test proves nothing")
+        with open(lock_path) as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)  # BlockingIOError here: the worker outlived the timeout
 
     def test_limits_prefix_is_nice_ionice_and_systemd_run_limits(self):
         cfg = self.load(stages=["preflight"], limits={"memory_max": "3G", "cpu_quota": "150%"}, run_as=["runuser", "-u", "postgres", "--"])
