@@ -735,13 +735,16 @@ class RunJobTest(RamTestCase):
     def test_a_killed_runner_leaves_a_directory_that_the_next_sweep_removes(self):
         """The crash case: `run` itself is SIGKILLed (no trap can run). Its directory stays, and the sweep finds it dead."""
         environ = dict(os.environ, HAMS_RAM_MIN_FREE_GB="0", **self.environ)
-        code = "import os,time; open(os.environ['CARGO_TARGET_DIR']+'/pid','w').write(str(os.getpid())); time.sleep(60)"
+        # The pid file appears whole (written beside it, then renamed): a reader polling for it read an empty file at load 295
+        # ("invalid literal for int() with base 10: ''"). The waits below are on events, with no wall-clock deadline (the test
+        # runner's own timeout catches a hang).
+        code = ("import os,time; t=os.environ['CARGO_TARGET_DIR']; open(t+'/pid.new','w').write(str(os.getpid()));"
+                " os.replace(t+'/pid.new', t+'/pid'); time.sleep(60)")
         runner = subprocess.Popen([sys.executable, SCRIPT, "run", "crash", "--", sys.executable, "-c", code],
                                   env=environ, stderr=subprocess.PIPE, text=True)
         target = os.path.join(self.root, "hams-cargo-target-crash")
-        for _ in range(100):
-            if os.path.exists(os.path.join(target, "pid")):
-                break
+        while not os.path.exists(os.path.join(target, "pid")):
+            self.assertIsNone(runner.poll(), "the runner ended before its command wrote the pid file")
             time.sleep(0.1)
         self.assertTrue(os.path.isdir(target))
         self.assertEqual(ram_dirs.owner_state(target), "alive")
@@ -749,11 +752,8 @@ class RunJobTest(RamTestCase):
             orphan = int(handle.read())
         runner.kill()
         runner.wait()
-        for _ in range(100):  # the command dies with its runner (PR_SET_PDEATHSIG)
-            if ram_dirs._start_ticks(orphan) is None:
-                break
+        while ram_dirs._start_ticks(orphan) is not None:  # the command dies with its runner (PR_SET_PDEATHSIG)
             time.sleep(0.1)
-        self.assertIsNone(ram_dirs._start_ticks(orphan))
         self.assertEqual(ram_dirs.owner_state(target), "dead")
         self.assertEqual(ram_dirs.sweep(environ=self.environ, say=lambda text: None), ["hams-cargo-target-crash"])
         self.assertFalse(os.path.exists(target))
