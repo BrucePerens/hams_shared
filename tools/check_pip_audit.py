@@ -209,7 +209,6 @@ def store_pass(key, now=None, environ=None):
 
 
 # Advisories accepted for a limited time: id -> last day (ISO date) the exception holds. After that day the finding fails the gate again.
-# Keep in step with the --ignore-vuln list in the repos' .github/workflows/pip-audit.yml.
 # CVE-2026-137940 (pillow 13.0.0, no fixed release yet): INT32_MIN / -1 in ImageMath crashes the process; nothing here uses ImageMath.
 IGNORED_VULNS = {"CVE-2026-137940": "2027-01-31"}
 
