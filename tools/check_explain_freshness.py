@@ -142,13 +142,14 @@ def _hash_cache():
 
 
 def _rev_in(root, sha, when):
-    """`sha` itself if `root` has that commit, else the newest commit of `root` not after unix time `when` (None if none)."""
+    """`sha` itself if `root` has that commit, else the newest commit of `root`'s first-parent line not after unix time `when` (None
+    if none). First parent: since hams_shared's history was merged into hams_open, a hams_shared commit can be the newest one by date."""
     key = (root, sha, when)
     if key not in _REV_MEMO:
         if ccf._git_out(root, "cat-file", "-e", sha + "^{commit}") is not None:
             _REV_MEMO[key] = sha
         else:
-            out = ccf._git_out(root, "rev-list", "-1", f"--before={when + 1}", "HEAD")
+            out = ccf._git_out(root, "rev-list", "-1", "--first-parent", f"--before={when + 1}", "HEAD")
             _REV_MEMO[key] = out.strip() or None if out is not None else None
     return _REV_MEMO[key]
 
@@ -165,12 +166,24 @@ def _commit_time(roots, sha):
     return _TIME_MEMO[key]
 
 
+def _gitlink_commit(root, rev, path):
+    """The commit a submodule pointer `path` (a top-level entry) records at `rev`, else None. hams_shared before it became a plain
+    directory of hams_open: its files at that time are in that commit (its history is part of hams_open's)."""
+    found = re.match(r"^160000 commit ([0-9a-f]{40})\t", ccf._git_out(root, "ls-tree", rev, "--", path) or "")
+    return found.group(1) if found else None
+
+
 def _hash_at(root, rev, rel, name, memo):
-    """v2 hash of anchor `name` in `rel` at `rev`; None when the file or the anchor is not there."""
+    """v2 hash of anchor `name` in `rel` at `rev`; None when the file or the anchor is not there. A file below a submodule pointer at
+    `rev` is read from the pointer's commit."""
     key = (root, rev, rel)
     if key not in memo:
         # One git read and one parse per file and revision, hashing every anchor in it (not once per cited anchor).
         text = ccf._git_out(root, "show", f"{rev}:{rel}")
+        top, _, inner = rel.partition("/")
+        commit = _gitlink_commit(root, rev, top) if text is None and inner else None
+        if commit:
+            text = ccf._git_out(root, "show", f"{commit}:{inner}")
         memo[key] = ccf.anchor_hashes_from_text(text, rel) if text is not None else None
     found = memo[key].get(name) if memo[key] is not None else None
     return found.v2 if found else None
@@ -214,7 +227,14 @@ def _watched_changes(roots, sha, when, globs):
         key = (root, rev)
         if key not in _DIFF_MEMO:
             out = ccf._git_out(root, "diff", "--name-only", rev, "HEAD") if rev else None
-            _DIFF_MEMO[key] = (out or "").splitlines()
+            names = (out or "").splitlines()
+            # A submodule pointer at `rev` that is a directory now lists every file below it: compare with the pointer's commit instead.
+            for top in [n for n in names if "/" not in n]:
+                commit = _gitlink_commit(root, rev, top) if any(n.startswith(top + "/") for n in names) else None
+                inner = ccf._git_out(root, "diff", "--name-only", commit, "HEAD:" + top) if commit else None
+                if inner is not None:
+                    names = [n for n in names if n != top and not n.startswith(top + "/")] + [top + "/" + n for n in inner.splitlines()]
+            _DIFF_MEMO[key] = names
         prefix = "hams_open/hams_shared/" if root.endswith("hams_shared") else "hams_open/" if root.endswith("hams_open") else ""
         changed += [prefix + rel for rel in _DIFF_MEMO[key] if match(rel) or (prefix and match(prefix + rel))]
     return changed
