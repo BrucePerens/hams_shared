@@ -144,3 +144,14 @@ def test_a_tool_change_affects_that_tool_and_its_users_and_the_runner_core_affec
     assert pytest_impact.step_uses(["python3", "tools/check_b.py", "."], None, {"check_b.py"})
     assert pytest_impact.step_uses(["python3", "-m", "pytest", "test_check_a.py"], str(tmp_path), {"check_a.py"})
     assert not pytest_impact.step_uses(["cargo", "test"], None, {"check_a.py"})
+    assert not pytest_impact.step_uses(["python3", "tools/check_cargo_test.py", ".", "--changed", "tools/check_a.py"], None, {"check_a.py"})
+
+
+# Tests [@ANCHOR: pytest_impact:select_tests]
+def test_a_runner_file_that_names_a_checker_does_not_pull_in_the_runners_tests(tmp_path):
+    for name, text in {"check_a.py": "x = 1\n", "run_linters.py": "STEPS = ['check_a.py']\n", "test_check_a.py": "import check_a\n",
+                       "test_run_linters.py": "import run_linters\n"}.items():
+        (tmp_path / name).write_text(text)
+    tests = [str(tmp_path / "test_check_a.py"), str(tmp_path / "test_run_linters.py")]
+    assert pytest_impact.select_tests(str(tmp_path), tests, {str(tmp_path / "check_a.py")})[0] == tests[:1]
+    assert pytest_impact.select_tests(str(tmp_path), tests, {str(tmp_path / "run_linters.py")})[0] == tests[1:]

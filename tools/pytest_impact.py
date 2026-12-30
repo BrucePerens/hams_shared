@@ -166,15 +166,18 @@ def select_tests(root, test_files, changed, also=()):
         if is_test:
             selected.add(path)
         selected.update(mentioners)
-    # transitive: a file that mentions a selected module is selected too
-    queue = [node for node in selected if node.endswith(".py")]
+    # transitive: a file that mentions a selected module is selected too. Not through an unchanged runner file: the runner names every checker,
+    # so going through it selected every test that imports the runner for any checker's change.
+    hubs = {node for node in selected if os.path.basename(node) in RUNNER_CORE and node not in inside}
+    queue = [node for node in selected - hubs if node.endswith(".py")]
     while queue:
         node = queue.pop()
         stem = os.path.basename(node)[:-3]
         for other in refs:
             if other not in selected and stem in refs[other]:
                 selected.add(other)
-                queue.append(other)
+                if os.path.basename(other) not in RUNNER_CORE or other in inside:
+                    queue.append(other)
     scanners = {path for path in real_tests if _scans_a_tree(_read(path))}
     chosen = [path for path in files if os.path.realpath(path) in selected or os.path.realpath(path) in scanners]
     skipped = [path for path in files if path not in chosen]
@@ -264,7 +267,8 @@ def affected_tools(tools_dir, changed):
 
 def step_uses(argv, cwd, tools):
     """True when a lint step runs one of the tool files `tools`, or is a pytest step with a test file that imports or names one."""
-    files = [os.path.join(cwd or os.curdir, part) for part in argv or () if part.endswith((".py", ".sh"))]
-    if any(os.path.basename(path) in tools for path in files):
-        return True
-    return "pytest" in (argv or ()) and any(mentions(path, tools) for path in files)
+    argv = list(argv or ())
+    if "pytest" not in argv:  # the program and its script only: later arguments may list the changed files
+        return any(os.path.basename(part) in tools for part in argv[:2])
+    files = [os.path.join(cwd or os.curdir, part) for part in argv if part.endswith(".py")]
+    return any(os.path.basename(path) in tools or mentions(path, tools) for path in files)
