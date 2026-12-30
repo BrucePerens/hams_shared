@@ -566,7 +566,7 @@ class HamsSharedChangeSelectionTests(SelectionFixture):
         chosen = self.selected(("hams_open/hams_shared/tools/check_shebang.py", "# changed\n"))
         names = {_base(n) for n in chosen}
         self.assertIn("check_shebang", names)
-        for unaffected in ("check_cargo_test", "check_cargo_clippy", "check_burn_list", "check_async_lock_scope"):
+        for unaffected in ("check_cargo_test", "check_cargo_clippy"):  # the static checkers still read the changed file
             self.assertNotIn(unaffected, names)
         self.assertLess(len(chosen), len(full))
 
