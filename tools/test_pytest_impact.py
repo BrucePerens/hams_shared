@@ -116,3 +116,13 @@ class SelectionTests(Tree):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# Tests [@ANCHOR: pytest_impact:drop_own_inputs]
+def test_a_test_that_declares_its_own_inputs_runs_only_when_its_directory_changed(tmp_path):
+    own, other = tmp_path / "test_own.py", tmp_path / "test_reads_tree.py"
+    own.write_text(pytest_impact.OWN_INPUTS + "\n")
+    other.write_text("MARK = %r\n" % pytest_impact.OWN_INPUTS)  # named in a string, not declared
+    files = [str(own), str(other)]
+    assert pytest_impact.drop_own_inputs(str(tmp_path), files, {"/elsewhere/models/a.py"}) == ([str(other)], [str(own)])
+    assert pytest_impact.drop_own_inputs(str(tmp_path), files, {str(tmp_path / "tool.py")}) == (files, [])

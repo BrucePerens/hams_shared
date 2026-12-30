@@ -2509,6 +2509,13 @@ def main():
     # source) went red on main and no lint run noticed (2026-11-07). The inputs stay the default (both repositories,
     # any file) because those two tests read files all over the tree.
     devbox_test_files = sorted(glob.glob(os.path.join(repo_root, "devbox_tools", "test_*.py")))
+    # The slow tool tests that build their own scratch repositories declare it (pytest_impact.OWN_INPUTS) and are left out of a --changed
+    # run that touches nothing they read.
+    if changed_set is not None and not run_all and not target_modules_str:
+        devbox_test_files, own_skipped = pytest_impact.drop_own_inputs(os.path.join(repo_root, "devbox_tools"), devbox_test_files, changed_set)
+        if own_skipped:
+            impact_notes.append("pytest devbox_tools/: left out, nothing they read changed: " + ", ".join(os.path.basename(p) for p in own_skipped))
+            impact_counts.append(f"devbox_tools:{len(devbox_test_files)}of{len(devbox_test_files) + len(own_skipped)}")
     if devbox_test_files:
         _add(
             "pytest devbox_tools/",
