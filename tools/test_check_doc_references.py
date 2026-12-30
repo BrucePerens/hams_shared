@@ -186,6 +186,23 @@ class SiblingRootsTests(unittest.TestCase):
         roots = cdr.sibling_roots(os.path.join(base, "canary", "hams_com"))
         self.assertEqual([cdr.repo_name(r) for r in roots], ["hams_com", "hams_shared", "hams_open"])
 
+    def test_a_link_into_the_repository_beside_the_tree_is_followed_through_the_job_directorys_symlink(self):
+        # hams_open/hams_shared/agents/... linking ../../../../hams_com/...: in a job directory hams_com is a symlink to the main checkout
+        with tempfile.TemporaryDirectory() as base:
+            base = os.path.realpath(base)
+            com = os.path.join(base, "main", "hams_com")
+            job_open = os.path.join(base, "job", "hams_open")
+            target = os.path.join(com, "docs", "plan.md")
+            doc = os.path.join(job_open, "hams_shared", "agents", "skill.md")
+            for path in (target, doc):
+                os.makedirs(os.path.dirname(path))
+                with open(path, "w", encoding="utf-8") as handle:
+                    handle.write("# x\n")
+            os.symlink(com, os.path.join(base, "job", "hams_com"))
+            know = cdr.Knowledge([target, doc], [job_open, com])
+            found = cdr.check_markdown("[plan](../../../hams_com/docs/plan.md) and [none](../../../hams_com/docs/missing.md)\n", doc, know)
+            self.assertEqual([(kind, ref) for _, kind, ref in found], [("path", "../../../hams_com/docs/missing.md")])
+
     def test_explicit_siblings_are_used_when_nothing_sits_beside_the_tree(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
