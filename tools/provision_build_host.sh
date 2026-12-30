@@ -173,8 +173,8 @@ do_rust() {
     local arch triple dir
     arch="$(uname -m)"; triple="${arch}-unknown-linux-gnu"
     dir="$(mktemp -d)"
-    curl --proto '=https' --tlsv1.2 -fsSL "https://static.rust-lang.org/rustup/dist/$triple/rustup-init" -o "$dir/rustup-init" || return 1
-    curl --proto '=https' --tlsv1.2 -fsSL "https://static.rust-lang.org/rustup/dist/$triple/rustup-init.sha256" -o "$dir/rustup-init.sha256" || return 1
+    curl --proto '=https' --tlsv1.2 --connect-timeout 30 --max-time 900 -fsSL "https://static.rust-lang.org/rustup/dist/$triple/rustup-init" -o "$dir/rustup-init" || return 1
+    curl --proto '=https' --tlsv1.2 --connect-timeout 30 --max-time 900 -fsSL "https://static.rust-lang.org/rustup/dist/$triple/rustup-init.sha256" -o "$dir/rustup-init.sha256" || return 1
     local want got
     want="$(cut -d' ' -f1 "$dir/rustup-init.sha256")"; got="$(sha256sum "$dir/rustup-init" | cut -d' ' -f1)"
     [ "$want" = "$got" ] || { say "rustup-init checksum mismatch ($want vs $got)"; return 1; }
@@ -220,7 +220,7 @@ do_kopia() {
   eval "sum=\$KOPIA_SHA256_$a"
   sudo -n true 2>/dev/null || { say "kopia: sudo -n is not available"; return 1; }
   d="$(mktemp -d)"
-  curl --proto '=https' --tlsv1.2 -fsSL "https://github.com/kopia/kopia/releases/download/v$KOPIA_VERSION/kopia-$KOPIA_VERSION-linux-$a.tar.gz" -o "$d/kopia.tgz" || { rm -rf "$d"; return 1; }
+  curl --proto '=https' --tlsv1.2 --connect-timeout 30 --max-time 900 -fsSL "https://github.com/kopia/kopia/releases/download/v$KOPIA_VERSION/kopia-$KOPIA_VERSION-linux-$a.tar.gz" -o "$d/kopia.tgz" || { rm -rf "$d"; return 1; }
   sha_ok "$d/kopia.tgz" "$sum" || { say "kopia: checksum mismatch, refused"; rm -rf "$d"; return 1; }
   tar -xzf "$d/kopia.tgz" -C "$d" "kopia-$KOPIA_VERSION-linux-$a/kopia" || { rm -rf "$d"; return 1; }
   sudo -n install -m 0755 "$d/kopia-$KOPIA_VERSION-linux-$a/kopia" /usr/local/bin/kopia || { rm -rf "$d"; return 1; }
@@ -236,7 +236,7 @@ do_postgres() {
   sudo -n true 2>/dev/null || { say "postgresql: sudo -n is not available"; return 1; }
   local d codename; d="$(mktemp -d)"
   codename="$(. /etc/os-release && echo "$VERSION_CODENAME")"
-  curl --proto '=https' --tlsv1.2 -fsSL "$PGDG_KEY_URL" -o "$d/key.asc" || { rm -rf "$d"; return 1; }
+  curl --proto '=https' --tlsv1.2 --connect-timeout 30 --max-time 900 -fsSL "$PGDG_KEY_URL" -o "$d/key.asc" || { rm -rf "$d"; return 1; }
   mkdir -m 700 "$d/gh"
   GNUPGHOME="$d/gh" gpg --batch --quiet --import "$d/key.asc" 2>/dev/null
   GNUPGHOME="$d/gh" gpg --batch --with-colons --fingerprint 2>/dev/null | awk -F: '/^fpr:/ {print $10}' | grep -qx "$PGDG_KEY_FPR" \
@@ -261,7 +261,7 @@ do_odoo() {
   odoo_installed_ok && return 0
   sudo -n true 2>/dev/null || { say "odoo: sudo -n is not available"; return 1; }
   local d rc=0 made_policy=0; d="$(mktemp -d)"; chmod 755 "$d"
-  curl --proto '=https' --tlsv1.2 -fsSL "$ODOO_URL" -o "$d/odoo.deb" || { rm -rf "$d"; return 1; }
+  curl --proto '=https' --tlsv1.2 --connect-timeout 30 --max-time 900 -fsSL "$ODOO_URL" -o "$d/odoo.deb" || { rm -rf "$d"; return 1; }
   sha_ok "$d/odoo.deb" "$ODOO_SHA256" || { say "odoo: checksum mismatch, refused"; rm -rf "$d"; return 1; }
   chmod 644 "$d/odoo.deb"
   # The odoo package depends on python3-pypdf2, which Debian 13 no longer has (python3-pypdf replaced it). The dev box and

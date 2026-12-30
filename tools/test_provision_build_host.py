@@ -41,5 +41,14 @@ class VerifyReportsFailures(unittest.TestCase):
         self.assertNotIn("VERIFY OK", out)
 
 
+class DownloadsHaveATimeLimit(unittest.TestCase):
+    def test_every_curl_download_names_a_time_limit(self):
+        """A download server that stops answering must fail the provisioning, not hang it."""
+        with open(SCRIPT, encoding="utf-8") as handle:
+            calls = [line.strip() for line in handle if line.strip().startswith("curl ")]
+        self.assertGreaterEqual(len(calls), 5)
+        self.assertEqual([call for call in calls if "--max-time" not in call or "--connect-timeout" not in call], [])
+
+
 if __name__ == "__main__":
     unittest.main()
