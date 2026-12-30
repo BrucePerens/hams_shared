@@ -17,6 +17,8 @@ import tempfile
 import unittest
 from unittest import mock
 
+import pytest
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import lint_exec  # noqa: E402
@@ -114,6 +116,28 @@ class SiblingByIdentityTests(unittest.TestCase):
         self.assertTrue(lint_exec.has_odoo_module(self.open_main))
         self.assertFalse(lint_exec.has_agents_md(empty))
         self.assertTrue(lint_exec.has_agents_md(self.com_main))
+
+
+# [@ANCHOR: test_scanned_repo_roots_finds_the_pair_from_a_lone_worktree]
+# Tests [@ANCHOR: lint_exec:scanned_repo_roots]
+def test_scanned_repo_roots_finds_the_pair_from_a_lone_worktree(tmp_path, monkeypatch):
+    for name in ("OPEN", "COM"):
+        monkeypatch.delenv("HAMS_LINT_%s_TREE" % name, raising=False)
+    for path in ("ws/hams_open/module", "ws/hams_com/module", "layout/o/module", "layout/c/module"):
+        (tmp_path / path).mkdir(parents=True)
+        (tmp_path / path / "__manifest__.py").write_text("{}")
+    here = str(tmp_path / "batch" / "deep" / "hams_shared_wt")
+    main = str(tmp_path / "ws" / "hams_open" / "hams_shared")
+    monkeypatch.setattr(lint_exec, "main_checkout_path", lambda _path: main)
+    assert lint_exec.scanned_repo_roots(here) == [str(tmp_path / "ws" / "hams_open"), str(tmp_path / "ws" / "hams_com")]
+    monkeypatch.setenv("HAMS_LINT_OPEN_TREE", str(tmp_path / "layout" / "o"))
+    monkeypatch.setenv("HAMS_LINT_COM_TREE", str(tmp_path / "layout" / "c"))
+    assert lint_exec.scanned_repo_roots(here) == [str(tmp_path / "layout" / "o"), str(tmp_path / "layout" / "c")]
+    for name in ("OPEN", "COM"):
+        monkeypatch.delenv("HAMS_LINT_%s_TREE" % name)
+    monkeypatch.setattr(lint_exec, "main_checkout_path", lambda _path: None)
+    with pytest.raises(AssertionError, match="hams_open not found"):
+        lint_exec.scanned_repo_roots(here)
 
 
 if __name__ == "__main__":

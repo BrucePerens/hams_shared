@@ -532,6 +532,14 @@ missing or unreadable `path`. It is the `accept` argument that the module-scanni
 `test_sibling_repo_checkers.py`) hand to `lint_exec.sibling_repo_root` to take the other repository by identity instead of
 by directory name. Test: `SiblingByIdentityTests.test_the_accept_tests_look_for_a_module_and_for_agents_md`.
 
+### `lint_exec:scanned_repo_roots`
+`scanned_repo_roots(here)` [@ANCHOR: lint_exec:scanned_repo_roots] returns `[hams_open, hams_com]` for the tools tests that
+scan both repositories. `here` is the top of a hams_shared checkout. For each repository the first candidate holding Odoo
+modules wins: `HAMS_LINT_<OPEN|COM>_TREE` (set by `run_linters.py` for its sibling layout), `HAMS_<OPEN|COM>_TREE`, beside
+`here`'s parent or grandparent, the parent itself when it is that repository, then beside the main checkout. A lint batch
+directory has nothing beside the worktree, so the last two entries of that order decide there. Raises `AssertionError`
+naming the candidates when a repository is not found. Reads only.
+
 ### `lint_exec:has_agents_md`
 `has_agents_md(path) -> bool`: True when `path` holds an `AGENTS.md`. The `accept` argument of `check_doc_images`, which scans
 manuals rather than modules. Same test as `lint_exec:has_odoo_module`.

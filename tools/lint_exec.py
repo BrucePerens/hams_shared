@@ -351,6 +351,32 @@ def has_odoo_module(path):
     return any(os.path.isfile(os.path.join(path, name, "__manifest__.py")) for name in names)
 
 
+# [@ANCHOR: lint_exec:scanned_repo_roots]
+def scanned_repo_roots(here):
+    """[hams_open, hams_com] for the whole-pair scanning tests of the hams_shared checkout `here`. First candidate that holds
+    Odoo modules wins: HAMS_LINT_<NAME>_TREE (run_linters' sibling layout; the tools' conftest drops the next one),
+    HAMS_<NAME>_TREE, beside `here`'s parent or grandparent, the parent itself, then beside the main checkout. The last is what
+    a worktree in a lint batch directory needs: nothing is beside it. Raises AssertionError when a repository is not found."""
+    here = os.path.abspath(here)
+    parent = os.path.dirname(here)
+    main = main_checkout_path(here)
+    main_open = os.path.dirname(main) if main else None
+    roots = []
+    for name in ("hams_open", "hams_com"):
+        upper = name.split("_")[1].upper()
+        candidates = [os.environ.get("HAMS_LINT_%s_TREE" % upper), os.environ.get("HAMS_%s_TREE" % upper),
+                      os.path.join(parent, name), os.path.join(os.path.dirname(parent), name)]
+        if repo_name(parent) == name:
+            candidates.append(parent)
+        if main_open:
+            candidates.append(main_open if name == "hams_open" else os.path.join(os.path.dirname(main_open), name))
+        found = next((c for c in candidates if c and has_odoo_module(c)), None)
+        if found is None:
+            raise AssertionError("%s not found beside this checkout; looked in %s" % (name, candidates))
+        roots.append(found)
+    return roots
+
+
 # [@ANCHOR: lint_exec:has_agents_md]
 def has_agents_md(path):
     """True when `path` holds an `AGENTS.md`: the `accept` test of `sibling_repo_root` for the documentation
