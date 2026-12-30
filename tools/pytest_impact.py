@@ -166,15 +166,18 @@ def select_tests(root, test_files, changed, also=()):
         if is_test:
             selected.add(path)
         selected.update(mentioners)
-    # transitive: a file that mentions a selected module is selected too
-    queue = [node for node in selected if node.endswith(".py")]
+    # transitive: a file that mentions a selected module is selected too. Not through an unchanged runner file: the runner names every checker,
+    # so going through it selected every test that imports the runner for any checker's change.
+    hubs = {node for node in selected if os.path.basename(node) in RUNNER_CORE and node not in inside}
+    queue = [node for node in selected - hubs if node.endswith(".py")]
     while queue:
         node = queue.pop()
         stem = os.path.basename(node)[:-3]
         for other in refs:
             if other not in selected and stem in refs[other]:
                 selected.add(other)
-                queue.append(other)
+                if os.path.basename(other) not in RUNNER_CORE or other in inside:
+                    queue.append(other)
     scanners = {path for path in real_tests if _scans_a_tree(_read(path))}
     chosen = [path for path in files if os.path.realpath(path) in selected or os.path.realpath(path) in scanners]
     skipped = [path for path in files if path not in chosen]
@@ -198,9 +201,74 @@ OWN_INPUTS = "# lint-reads: this directory and hams_shared only"
 # Verified by [@ANCHOR: test_a_test_that_declares_its_own_inputs_runs_only_when_its_directory_changed]
 def drop_own_inputs(directory, files, changed):
     """(selected, skipped): leave out each of `files` that declares OWN_INPUTS when no path of `changed` (absolute resolved paths) lies under
-    `directory`. A changed hams_shared runs every step in full before this is asked. `HAMS_LINT_TEST_IMPACT=0` selects everything."""
+    `directory`. The caller does not ask when a changed tool is named under `directory`. `HAMS_LINT_TEST_IMPACT=0` selects everything."""
     directory = os.path.realpath(directory)
     if os.environ.get("HAMS_LINT_TEST_IMPACT") == "0" or any(_under(os.path.realpath(path), directory) for path in changed):
         return list(files), []
     skipped = [path for path in files if OWN_INPUTS in _read(path).splitlines()]
     return [path for path in files if path not in skipped], skipped
+
+
+# Files of tools/ that decide which steps run, how they run and what counts as a pass: a change to one of them can alter any step.
+RUNNER_CORE = frozenset({
+    "run_linters.py", "lint_exec.py", "lint_advisory.py", "lint_baseline.py", "lint_batch.py", "lint_cache.py", "lint_layout.py", "lint_lock.py",
+    "lint_remote.py", "lint_test_durations.py", "lint_trace_cache.py", "batch_queue.py", "lock_queue.py", "runner_slots.py", "check_target.py",
+    "atomic_io.py", "ram_dirs.py", "warm_build.py", "tree_files.py", "hang_guard.py", "agent_procs.py", "pytest_impact.py", "rust_impact.py",
+    "uncollected_tests.py",
+})
+
+
+def mentions(path, names):
+    """True when the code of file `path` imports, or names as a file, one of the tool files `names`."""
+    text = _read(path)
+    if path.endswith(".py"):
+        imported = _imports(text)
+        text = _code_text(text)
+        if any(name.endswith(".py") and name[:-3] in imported for name in names):
+            return True
+    return any(name in _tokens(text) for name in names)
+
+
+# [@ANCHOR: pytest_impact:affected_tools]
+# Verified by [@ANCHOR: test_a_tool_change_affects_that_tool_and_its_users_and_the_runner_core_affects_everything]
+def affected_tools(tools_dir, changed):
+    """The names of the files of `tools_dir` whose behaviour `changed` (absolute resolved paths) can alter: the changed tools and, transitively,
+    the tools that import or name one. None means every step: a RUNNER_CORE or pytest configuration file changed, or a data file that no tool,
+    or a runner file, names. Test files and Markdown add nothing (the pytest steps select tests themselves). Empty when nothing under
+    `tools_dir` changed. Full entry: tools/README.md."""
+    tools_dir = os.path.realpath(tools_dir)
+    inside = [os.path.relpath(path, tools_dir) for path in changed if _under(path, tools_dir)]
+    if not inside:
+        return set()
+    sources = {name: os.path.join(tools_dir, name) for name in os.listdir(tools_dir)
+               if name.endswith((".py", ".sh")) and not name.startswith("test_")}
+    affected = set()
+    for relative in inside:
+        name = os.path.basename(relative)
+        if name in RUNNER_CORE or name in GLOBAL_NAMES or name.startswith("requirements"):
+            return None
+        if name.endswith(".md") or name.startswith("test_"):
+            continue
+        if os.sep not in relative and name.endswith((".py", ".sh")):
+            affected.add(name)
+            continue
+        key = relative.split(os.sep)[0]  # a data file by its name, a file of a subdirectory by the directory's
+        users = {tool for tool, path in sources.items() if key in _tokens(_read(path))}
+        if not users or users & RUNNER_CORE - {"run_linters.py"}:
+            return None
+        affected |= users - {"run_linters.py"} or {key}
+    users_of = {tool: path for tool, path in sources.items() if tool not in RUNNER_CORE}
+    while True:
+        more = {tool for tool, path in users_of.items() if tool not in affected and mentions(path, affected)}
+        if not more:
+            return affected
+        affected |= more
+
+
+def step_uses(argv, cwd, tools):
+    """True when a lint step runs one of the tool files `tools`, or is a pytest step with a test file that imports or names one."""
+    argv = list(argv or ())
+    if "pytest" not in argv:  # the program and its script only: later arguments may list the changed files
+        return any(os.path.basename(part) in tools for part in argv[:2])
+    files = [os.path.join(cwd or os.curdir, part) for part in argv if part.endswith(".py")]
+    return any(os.path.basename(path) in tools or mentions(path, tools) for path in files)

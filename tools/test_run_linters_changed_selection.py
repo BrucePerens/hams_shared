@@ -554,18 +554,21 @@ class HamsSharedChangeSelectionTests(SelectionFixture):
         chosen = {_base(n) for n in self.selected(("hams_open/hams_shared/agents/skills/s/SKILL.md", "skill 2\n"))}
         self.assertIn("check_skill_integrity", chosen)
 
-    def test_a_change_to_the_checkers_themselves_runs_every_step(self):
+    def test_a_change_to_the_runner_runs_every_step(self):
         full = self.all_steps()
-        chosen = self.selected(("hams_open/hams_shared/tools/check_shebang.py", "# changed\n"), env_extra={"HAMS_LINT_TEST_IMPACT": "0"})
+        with open(os.path.join(self.ws, "hams_open/hams_shared/tools/lint_exec.py"), encoding="utf-8") as handle:
+            text = handle.read() + "# changed\n"
+        chosen = self.selected(("hams_open/hams_shared/tools/lint_exec.py", text), env_extra={"HAMS_LINT_TEST_IMPACT": "0"})
         self.assertEqual(sorted(chosen), sorted(full))
 
-    def test_a_change_to_the_checkers_themselves_runs_every_step_but_only_the_pytest_files_that_depend_on_it(self):
-        # pytest_impact.py: the pytest steps keep the test files that depend on a changed file, so a pytest step may lose a chunk
-        # or some files; every other step still runs. (The files are in the step's argv; `HAMS_LINT_TEST_IMPACT=0` keeps them all.)
+    def test_a_change_to_one_checker_runs_it_and_not_the_others(self):
         full = self.all_steps()
         chosen = self.selected(("hams_open/hams_shared/tools/check_shebang.py", "# changed\n"))
-        self.assertEqual(sorted(n for n in chosen if not n.startswith("pytest ")), sorted(n for n in full if not n.startswith("pytest ")))
-        self.assertLessEqual(len(chosen), len(full))
+        names = {_base(n) for n in chosen}
+        self.assertIn("check_shebang", names)
+        for unaffected in ("check_cargo_test", "check_cargo_clippy"):  # the static checkers still read the changed file
+            self.assertNotIn(unaffected, names)
+        self.assertLess(len(chosen), len(full))
 
 
 class BaseHandlingTests(SelectionFixture):

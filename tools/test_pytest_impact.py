@@ -126,3 +126,32 @@ def test_a_test_that_declares_its_own_inputs_runs_only_when_its_directory_change
     files = [str(own), str(other)]
     assert pytest_impact.drop_own_inputs(str(tmp_path), files, {"/elsewhere/models/a.py"}) == ([str(other)], [str(own)])
     assert pytest_impact.drop_own_inputs(str(tmp_path), files, {str(tmp_path / "tool.py")}) == (files, [])
+
+
+# Tests [@ANCHOR: pytest_impact:affected_tools]
+def test_a_tool_change_affects_that_tool_and_its_users_and_the_runner_core_affects_everything(tmp_path):
+    for name, text in {"check_a.py": "x = 1\n", "check_b.py": "import check_a\n", "check_c.py": '"""see check_a.py"""\n',
+                       "run_linters.py": "import check_a\n", "wrap.sh": "python3 check_a.py\n", "check_d.py": "B = 'base.json'\n",
+                       "base.json": "{}", "lonely.json": "{}", "test_check_a.py": "import check_a\n"}.items():
+        (tmp_path / name).write_text(text)
+    affected = lambda *names: pytest_impact.affected_tools(str(tmp_path), {str(tmp_path / name) for name in names})
+    assert affected("check_a.py", "test_check_a.py") == {"check_a.py", "check_b.py", "wrap.sh"}
+    assert affected("base.json") == {"check_d.py"}
+    assert affected("test_check_a.py") == set()
+    assert affected("lonely.json") is None
+    assert affected("run_linters.py") is None
+    assert pytest_impact.affected_tools(str(tmp_path), {"/elsewhere/a.py"}) == set()
+    assert pytest_impact.step_uses(["python3", "tools/check_b.py", "."], None, {"check_b.py"})
+    assert pytest_impact.step_uses(["python3", "-m", "pytest", "test_check_a.py"], str(tmp_path), {"check_a.py"})
+    assert not pytest_impact.step_uses(["cargo", "test"], None, {"check_a.py"})
+    assert not pytest_impact.step_uses(["python3", "tools/check_cargo_test.py", ".", "--changed", "tools/check_a.py"], None, {"check_a.py"})
+
+
+# Tests [@ANCHOR: pytest_impact:select_tests]
+def test_a_runner_file_that_names_a_checker_does_not_pull_in_the_runners_tests(tmp_path):
+    for name, text in {"check_a.py": "x = 1\n", "run_linters.py": "STEPS = ['check_a.py']\n", "test_check_a.py": "import check_a\n",
+                       "test_run_linters.py": "import run_linters\n"}.items():
+        (tmp_path / name).write_text(text)
+    tests = [str(tmp_path / "test_check_a.py"), str(tmp_path / "test_run_linters.py")]
+    assert pytest_impact.select_tests(str(tmp_path), tests, {str(tmp_path / "check_a.py")})[0] == tests[:1]
+    assert pytest_impact.select_tests(str(tmp_path), tests, {str(tmp_path / "run_linters.py")})[0] == tests[1:]

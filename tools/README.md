@@ -4732,7 +4732,11 @@ configuration file changed, when a changed file is mentioned by no file under th
 
 ### `[@ANCHOR: pytest_impact:drop_own_inputs]` `drop_own_inputs(directory, files, changed)`
 
-Returns `(selected, skipped)` for `pytest devbox_tools/` under `--changed`: a test file holding the line `# lint-reads: this directory and hams_shared only` is left out when nothing under `directory` changed (a changed hams_shared runs every step in full). Mark a file only after tracing that it reads no other file of the repository. `HAMS_LINT_TEST_IMPACT=0` selects everything.
+Returns `(selected, skipped)` for `pytest devbox_tools/` under `--changed`: a test file holding the line `# lint-reads: this directory and hams_shared only` is left out when nothing under `directory` changed (and no devbox_tools module names a changed tool). Mark a file only after tracing that it reads no other file of the repository. `HAMS_LINT_TEST_IMPACT=0` selects everything.
+
+### `[@ANCHOR: pytest_impact:affected_tools]` `affected_tools(tools_dir, changed)`
+
+What a `--changed` run does for a change under `tools/`. Returns the changed tool files and every non-runner tool that imports or names one; `run_linters` then runs the steps that run one of them (`step_uses`, also pytest steps whose test files name one), rescans the whole repository with a changed checker, and otherwise selects steps and test files by what changed. Returns None, and every step runs, for a `RUNNER_CORE` file (the runner itself), a pytest configuration or requirements file, or a data file that no tool or a runner file names. A moved hams_shared pin counts as the files it brings (below).
 
 ### `[@ANCHOR: pytest_impact:select_tests]` `select_tests(root, test_files, changed, also=())`
 
@@ -7858,7 +7862,6 @@ Written 2026-11-15. Gate round 112 failed in `cargo build --features test-hooks`
 
 Purpose: validate the console sources. Argument `argv`: optional list with the repository root (default: the current directory). Returns 0 when the sources are clean or the repository has no `daemons/shack_console/Cargo.toml`, 1 with one problem per line on stdout otherwise. Needs `cargo`. Tests: `MainTests` in `test_check_console_sources.py`.
 
-## run_linters.py: a moved hams_shared pin runs every step
+## run_linters.py: a moved hams_shared pin counts as the files it brings
 
-[@ANCHOR: run_linters:pin_moved]
-`pin_moved(repo, base)` answers whether the commits of `repo` since `merge-base(base, HEAD)` changed its `hams_shared` submodule pointer. Under `--changed` that counts like a change under `tools/`: every step that is not `scoped` runs, because a new pin changes every checker at once and the lone path `hams_shared` matched almost no step. Returns False for a repository without that submodule or when git cannot answer (an unreadable base already stops the run). Raises nothing. Only committed pointers count, not a checkout fast-forwarded in the work tree. Test: `test_only_a_committed_pin_change_counts_as_a_tooling_change`.
+`pin_moved(repo, base)` answers whether the commits of `repo` since `merge-base(base, HEAD)` changed its `hams_shared` submodule pointer: `(old, new)` commits, or False for an unmoved pointer, a repository without the submodule or when git cannot answer (an unreadable base already stops the run). Only committed pointers count, not a checkout fast-forwarded in the work tree. `pin_changed_files(shared_dir, moved)` lists what differs between the two commits, and `--changed` treats those as changed files, so a pointer bump runs what the hams_shared change can affect (`pytest_impact.affected_tools`). When the list cannot be read every step runs. Tests: `test_run_linters_pin_moved.py`.
