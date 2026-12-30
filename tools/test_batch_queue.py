@@ -443,18 +443,20 @@ class CoalesceTests(unittest.TestCase):
         def runner(batch_id, members, log):
             calls.append((batch_id, len(members)))
             if batch_id == 1:
-                release.wait(10)
+                release.wait()
             return {"verdicts": {m["tip"]: {"status": "passed"} for m in members}, "log": log}
 
         first, _b = self.start(1, runner)
         self.wait_for(lambda: calls, "batch 1")
         rest = [self.start(n, runner) for n in (2, 3, 4)]
-        self.wait_for(lambda: any("joined batch 2" in line for line in self.lines), "a join")
-        time.sleep(0.2)
+        # Event-based, no wall clock: two of the three fill batch 2 to its cap and the third is refused, before batch 1 ends.
+        # The old fixed sleep and 10 s joins lost a branch at load 295 (its thread was still running at the assertion).
+        self.wait_for(lambda: sum("joined batch 2" in line for line in self.lines) == 2
+                      and any("the forming batch is full" in line for line in self.lines), "two joins and one refusal")
         release.set()
-        first.join(10)
+        first.join()
         for thread, _box in rest:
-            thread.join(10)
+            thread.join()
         self.assertEqual(sorted(calls)[0], (1, 1))
         self.assertTrue(all(count <= 2 for _id, count in calls))
         self.assertEqual(sum(count for _id, count in calls), 4)
